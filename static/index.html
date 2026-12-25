@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breeze historical data</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div class="source"><span aria-hidden="true"></span> ICICI Breeze</div>
+      <h1>Historical market data</h1>
+      <p>Download price and volume history for a stock or index as a CSV.</p>
+    </header>
+
+    <form id="export" autocomplete="off">
+      <div class="panels">
+        <section aria-labelledby="query-heading">
+          <h2 id="query-heading">Market data</h2>
+          <div class="instrument-row">
+            <label for="instrument">Stock or index
+              <input id="instrument" name="instrument" list="instruments" required maxlength="120"
+                     placeholder="Try Reliance or NIFTY 50" spellcheck="false">
+              <datalist id="instruments"></datalist>
+            </label>
+            <label for="exchange">Exchange
+              <select id="exchange" name="exchange">
+                <option>NSE</option>
+                <option>BSE</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint lookup" id="lookup" aria-live="polite"></p>
+
+          <label for="interval">Candle timeframe
+            <select id="interval" name="interval">
+              <option value="1second">1 second</option>
+              <option value="1minute">1 minute</option>
+              <option value="5minute" selected>5 minutes</option>
+              <option value="30minute">30 minutes</option>
+              <option value="1day">1 day</option>
+            </select>
+          </label>
+
+          <div class="pair">
+            <label for="fromDate">Start date <input type="date" id="fromDate" name="fromDate" required></label>
+            <label for="toDate">End date <input type="date" id="toDate" name="toDate" required></label>
+          </div>
+          <fieldset id="hours">
+            <legend>Daily time window <span>IST</span></legend>
+            <div class="pair">
+              <label for="fromTime">From <input type="time" id="fromTime" name="fromTime" value="09:15" required></label>
+              <label for="toTime">Until <input type="time" id="toTime" name="toTime" value="15:30" required></label>
+            </div>
+          </fieldset>
+        </section>
+
+        <section aria-labelledby="auth-heading">
+          <h2 id="auth-heading">Breeze credentials</h2>
+          <label for="appKey">App key
+            <input id="appKey" name="appKey" type="password" required maxlength="512" placeholder="Enter your Breeze app key" spellcheck="false">
+          </label>
+          <label for="loginToken">API session token
+            <input id="loginToken" name="loginToken" type="password" required maxlength="512" placeholder="Enter your login session token" spellcheck="false">
+          </label>
+          <p class="hint">Use the API session token from your Breeze login redirect. The app does not save your credentials.</p>
+          <a href="https://api.icicidirect.com/" target="_blank" rel="noopener noreferrer">Open ICICI Breeze ↗</a>
+        </section>
+      </div>
+
+      <div class="form-footer">
+        <p id="status" role="status" aria-live="polite">CSV includes open interest when Breeze supplies it.</p>
+        <button id="download" type="submit">Download CSV</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

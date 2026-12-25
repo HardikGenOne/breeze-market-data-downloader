@@ -1,0 +1,19 @@
+# Breeze market data downloader
+
+Run the local app with Python 3.11 or later.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+Open [the downloader](http://127.0.0.1:8765). Enter an ICICI Breeze app key and the API session token from the Breeze login redirect. Choose NSE or BSE, search by stock or index name, exchange symbol, or Breeze code, then select the candle timeframe and dates. Intraday time inputs apply to each selected date in India Standard Time. The end time is exclusive. The download is a CSV with IST timestamps, OHLC, volume and open interest when supplied by Breeze.
+
+The server binds to loopback and sends credentials to ICICI over verified HTTPS. Credentials are accepted only through the page and are kept in memory while the request runs. CSVs are returned to the browser. Historical availability varies by instrument, exchange and candle interval.
+
+[ICICI Breeze API reference](https://api.icicidirect.com/breezeapi/documents/index.html)
+
+## Vercel
+
+Deploy this directory as a Vercel project. Vercel serves the static page and runs the instrument search and download endpoints as Python functions. The hosted page accepts credentials through a same-origin HTTPS request. It requires no Breeze environment variables. Large exports may need to be split into shorter date ranges to fit Vercel function limits.

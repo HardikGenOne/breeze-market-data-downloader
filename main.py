@@ -1,0 +1,161 @@
+"""Run the local Breeze CSV downloader."""
+
+import argparse
+import gzip
+import json
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from urllib.parse import parse_qs, urlsplit
+
+from breeze import BrokerError, Catalog, MASTER_FILES
+from history import export
+
+
+STATIC = Path(__file__).resolve().parent / "static"
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+}
+
+
+def make_routes(catalog=None, *, hosted=False):
+    catalog = catalog if catalog is not None else Catalog()
+    download_slot = Lock()
+
+    class Routes:
+        def setup(self):
+            super().setup()
+            if not hosted:
+                self.connection.settimeout(15)
+
+        def log_message(self, *_):
+            pass
+
+        def send(self, status, content_type, body, headers=()):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+            for key, value in headers:
+                self.send_header(key, value)
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def json(self, status, value):
+            self.send(status, "application/json; charset=utf-8", json.dumps(value).encode())
+
+        def authorized(self, write=False):
+            host = self.headers.get("Host")
+            if hosted:
+                scheme = "https"
+                allowed = bool(host) and self.headers.get("X-Forwarded-Proto") == "https"
+            else:
+                scheme = "http"
+                port = self.server.server_port
+                allowed = host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+            if not allowed or (write and self.headers.get("Origin") != f"{scheme}://{host}"):
+                self.json(HTTPStatus.FORBIDDEN, {"error": "Open the downloader address directly."})
+                return False
+            return True
+
+        def do_GET(self):
+            if not self.authorized():
+                return
+            url = urlsplit(self.path)
+            if url.path in FILES:
+                filename, content_type = FILES[url.path]
+                self.send(HTTPStatus.OK, content_type, (STATIC / filename).read_bytes())
+            elif url.path == "/api/instruments":
+                params = parse_qs(url.query)
+                query = params.get("q", [""])[0][:120]
+                exchange = params.get("exchange", ["NSE"])[0]
+                if exchange not in MASTER_FILES:
+                    self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose NSE or BSE."})
+                    return
+                try:
+                    self.json(HTTPStatus.OK, catalog.search(query, exchange))
+                except BrokerError as error:
+                    self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+            else:
+                self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
+
+        def do_POST(self):
+            if not self.authorized(write=True):
+                return
+            if self.path != "/api/download":
+                self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
+                    raise ValueError
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError
+            except (ValueError, UnicodeError, TimeoutError):
+                self.json(HTTPStatus.BAD_REQUEST, {"error": "Invalid export request."})
+                return
+            if not download_slot.acquire(blocking=False):
+                self.json(HTTPStatus.CONFLICT, {"error": "A download is already running in this app."})
+                return
+            try:
+                filename, content, count = export(payload, catalog, time_budget=240 if hosted else None)
+            except ValueError as error:
+                self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except BrokerError as error:
+                self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+            else:
+                if count == 0:
+                    self.json(HTTPStatus.NOT_FOUND, {
+                        "error": "Breeze returned no candles. Check the instrument, timeframe, and trading dates."
+                    })
+                else:
+                    headers = [
+                        ("Content-Disposition", f'attachment; filename="{filename}"'),
+                        ("X-Candle-Count", str(count)),
+                    ]
+                    if hosted and len(content) >= 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+                        content = gzip.compress(content, compresslevel=3)
+                        headers.extend([("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
+                    if hosted and len(content) > 4_000_000:
+                        self.json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
+                            "error": "This CSV is too large for the hosted download. Choose a shorter date range."
+                        })
+                    else:
+                        self.send(HTTPStatus.OK, "text/csv; charset=utf-8", content, headers)
+            finally:
+                download_slot.release()
+
+    return Routes
+
+
+def make_server(port: int, catalog=None):
+    class Handler(make_routes(catalog), BaseHTTPRequestHandler):
+        pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Local ICICI Breeze market data downloader")
+    parser.add_argument("--port", type=int, default=8765)
+    options = parser.parse_args()
+    with make_server(options.port) as server:
+        print(f"Breeze downloader at http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
