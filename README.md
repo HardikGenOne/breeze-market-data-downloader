@@ -16,4 +16,4 @@ The server binds to loopback and sends credentials to ICICI over verified HTTPS.
 
 ## Vercel
 
-Deploy this directory as a Vercel project. Vercel serves the static page and runs the instrument search and download endpoints as Python functions. The hosted page accepts credentials through a same-origin HTTPS request. It requires no Breeze environment variables. Large exports may need to be split into shorter date ranges to fit Vercel function limits.
+The [production downloader](https://breeze-market-data-downloader.vercel.app/) updates after each successful Vercel deployment from GitHub's `main` branch. Vercel serves the static page and runs the instrument search and download endpoints as Python functions. The hosted page accepts credentials through a same-origin HTTPS request. It requires no Breeze environment variables. Large exports may need to be split into shorter date ranges to fit Vercel function limits.
