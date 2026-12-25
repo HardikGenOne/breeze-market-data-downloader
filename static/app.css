@@ -30,10 +30,21 @@ input, select {
 input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 2px solid #3f6cd6; outline-offset: 2px; }
 input::placeholder { color: #66748a; opacity: 1; }
 .instrument-row, .pair { display: grid; gap: 12px; }
-.instrument-row { grid-template-columns: minmax(0, 1fr) 90px; }
+.instrument-row { grid-template-columns: minmax(0, 1fr) 84px auto; align-items: end; }
 .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hint { font-size: .83rem; }
 .lookup { min-height: 1.15em; margin: 3px 0 10px; }
+#selected-instruments {
+  list-style: none; padding: 0; margin: 0 0 18px;
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+#selected-instruments[hidden] { display: none; }
+#selected-instruments li {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 7px;
+  padding-left: 8px; background: #f4f6fb; color: #244176; font-size: .82rem;
+}
+#selected-instruments span { overflow-wrap: anywhere; }
 section > label + label, section > label + .pair, section > label + .hint { margin-top: 16px; }
 fieldset { border: 0; padding: 0; margin: 18px 0 0; min-inline-size: 0; }
 legend { padding: 0; margin-bottom: 7px; font-weight: 650; font-size: .86rem; }
@@ -53,9 +64,21 @@ button {
 }
 button:hover:enabled { background: #163c9b; }
 button:disabled { opacity: .65; cursor: progress; }
+.secondary { border: 1px solid #cbd4e1; background: #fff; color: var(--accent); padding-inline: 11px; }
+.secondary:hover:enabled { background: #edf2ff; }
+.secondary:disabled { cursor: default; }
+#selected-instruments button {
+  min-height: 32px; min-width: 30px; padding: 3px;
+  background: transparent; color: #244176; line-height: 1;
+}
+#selected-instruments button:hover:enabled { background: #e0e8f8; }
 @media (max-width: 650px) {
   .panels { grid-template-columns: 1fr; }
   section + section { border-left: 0; border-top: 1px solid var(--border); }
   .form-footer { flex-wrap: wrap; }
-  button { width: 100%; }
+  .form-footer button { width: 100%; }
+}
+
+@media (max-width: 385px) {
+  .instrument-row { grid-template-columns: minmax(0, 1fr) 76px auto; gap: 6px; }
 }

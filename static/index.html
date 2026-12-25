@@ -12,7 +12,7 @@
     <header class="page-header">
       <div class="source"><span aria-hidden="true"></span> ICICI Breeze</div>
       <h1>Historical market data</h1>
-      <p>Download price and volume history for a stock or index as a CSV.</p>
+      <p>Download historical candles as a CSV for one instrument or a ZIP for several.</p>
     </header>
 
     <form id="export" autocomplete="off">
@@ -21,18 +21,20 @@
           <h2 id="query-heading">Market data</h2>
           <div class="instrument-row">
             <label for="instrument">Stock or index
-              <input id="instrument" name="instrument" list="instruments" required maxlength="120"
-                     placeholder="Try Reliance or NIFTY 50" spellcheck="false">
+              <input id="instrument" list="instruments" maxlength="120"
+                     placeholder="Try Reliance or NIFTY 50" spellcheck="false" aria-describedby="lookup">
               <datalist id="instruments"></datalist>
             </label>
             <label for="exchange">Exchange
-              <select id="exchange" name="exchange">
+              <select id="exchange">
                 <option>NSE</option>
                 <option>BSE</option>
               </select>
             </label>
+            <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
           </div>
           <p class="hint lookup" id="lookup" aria-live="polite"></p>
+          <ul id="selected-instruments" aria-label="Instruments added to this download" hidden></ul>
 
           <label for="interval">Candle timeframe
             <select id="interval" name="interval">

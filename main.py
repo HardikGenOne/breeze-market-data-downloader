@@ -98,7 +98,7 @@ def make_routes(catalog=None, *, hosted=False):
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
+                if not 0 < length <= 65536 or self.headers.get_content_type() != "application/json":
                     raise ValueError
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
@@ -110,30 +110,34 @@ def make_routes(catalog=None, *, hosted=False):
                 self.json(HTTPStatus.CONFLICT, {"error": "A download is already running in this app."})
                 return
             try:
-                filename, content, count = export(payload, catalog, time_budget=240 if hosted else None)
+                result = export(payload, catalog, time_budget=240 if hosted else None)
             except ValueError as error:
                 self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
             except BrokerError as error:
                 self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:
-                if count == 0:
+                if result.candles == 0:
                     self.json(HTTPStatus.NOT_FOUND, {
                         "error": "Breeze returned no candles. Check the instrument, timeframe, and trading dates."
                     })
                 else:
+                    content = result.content
                     headers = [
-                        ("Content-Disposition", f'attachment; filename="{filename}"'),
-                        ("X-Candle-Count", str(count)),
+                        ("Content-Disposition", f'attachment; filename="{result.filename}"'),
+                        ("X-Candle-Count", str(result.candles)),
+                        ("X-Instrument-Count", str(result.instruments)),
+                        ("X-Empty-Instrument-Count", str(result.empty)),
                     ]
-                    if hosted and len(content) >= 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+                    if (hosted and result.content_type.startswith("text/csv") and len(content) >= 1024
+                            and "gzip" in self.headers.get("Accept-Encoding", "")):
                         content = gzip.compress(content, compresslevel=3)
                         headers.extend([("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
                     if hosted and len(content) > 4_000_000:
                         self.json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
-                            "error": "This CSV is too large for the hosted download. Choose a shorter date range."
+                            "error": "This export is too large for the hosted download. Select fewer instruments or shorten the date range."
                         })
                     else:
-                        self.send(HTTPStatus.OK, "text/csv; charset=utf-8", content, headers)
+                        self.send(HTTPStatus.OK, result.content_type, content, headers)
             finally:
                 download_slot.release()
 

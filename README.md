@@ -8,7 +8,9 @@ python3 -m venv .venv
 .venv/bin/python main.py
 ```
 
-Open [the downloader](http://127.0.0.1:8765). Enter an ICICI Breeze app key and the API session token from the Breeze login redirect. Choose NSE or BSE, search by stock or index name, exchange symbol, or Breeze code, then select the candle timeframe and dates. Intraday time inputs apply to each selected date in India Standard Time. The end time is exclusive. The download is a CSV with IST timestamps, OHLC, volume and open interest when supplied by Breeze.
+Open [the downloader](http://127.0.0.1:8765). Enter an ICICI Breeze app key and the API session token from the Breeze login redirect. Choose NSE or BSE, search by stock or index name, exchange symbol, or Breeze code, then select the candle timeframe and dates. To include several instruments, click **Add** after each instrument, then click **Download ZIP**. The selection can mix NSE and BSE instruments.
+
+Intraday time inputs apply to each selected date in India Standard Time. The end time is exclusive. One instrument downloads as a CSV. A ZIP contains one CSV per distinct exchange and instrument. All files use the same timeframe and date range and include IST timestamps, OHLC, volume and open interest when Breeze supplies it. If Breeze returns candles for only some instruments, the others have header-only CSV files. Reduce the date range or the number of instruments if the batch exceeds the Breeze request limit.
 
 The server binds to loopback and sends credentials to ICICI over verified HTTPS. Credentials are accepted only through the page and are kept in memory while the request runs. CSVs are returned to the browser. Historical availability varies by instrument, exchange and candle interval.
 
