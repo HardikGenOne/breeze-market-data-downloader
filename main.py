@@ -71,10 +71,11 @@ def make_routes(catalog=None, *, hosted=False):
             if not self.authorized():
                 return
             url = urlsplit(self.path)
-            if url.path in FILES:
-                filename, content_type = FILES[url.path]
+            path = url.path.removesuffix(".py") if hosted else url.path
+            if path in FILES:
+                filename, content_type = FILES[path]
                 self.send(HTTPStatus.OK, content_type, (STATIC / filename).read_bytes())
-            elif url.path == "/api/instruments":
+            elif path == "/api/instruments":
                 params = parse_qs(url.query)
                 query = params.get("q", [""])[0][:120]
                 exchange = params.get("exchange", ["NSE"])[0]
@@ -91,7 +92,8 @@ def make_routes(catalog=None, *, hosted=False):
         def do_POST(self):
             if not self.authorized(write=True):
                 return
-            if self.path != "/api/download":
+            path = urlsplit(self.path).path
+            if (path.removesuffix(".py") if hosted else path) != "/api/download":
                 self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
                 return
             try:

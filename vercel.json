@@ -44,6 +44,14 @@
     {
       "source": "/app.js",
       "destination": "/static/app.js"
+    },
+    {
+      "source": "/api/instruments",
+      "destination": "/api/instruments.py"
+    },
+    {
+      "source": "/api/download",
+      "destination": "/api/download.py"
     }
   ]
 }
