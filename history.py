@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from breeze import BrokerError, MASTER_FILES, historical_bars, open_session
+from breeze import BrokerError, MASTER_FILES, historical_bars, normalize_strike, open_session
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -20,6 +20,7 @@ FIELDS = ("open", "high", "low", "close", "volume", "open_interest")
 MAX_WINDOWS = 90
 WIRE_FORMAT = "%Y-%m-%dT%H:%M:%S.000Z"
 REQUEST_LIMIT_MESSAGE = "This export needs too many Breeze requests. Select fewer instruments, shorten the date range, or choose a larger timeframe."
+OPTION_RIGHTS = {"CE": "call", "PE": "put"}
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,62 @@ class Download:
     candles: int
     instruments: int
     empty: int = 0
+
+
+@dataclass(frozen=True)
+class MarketInstrument:
+    exchange: str
+    symbol: str
+    product: str = "cash"
+    expiry: date | None = None
+    strike: str = ""
+    side: str = ""
+
+    @property
+    def label(self) -> str:
+        if self.product == "options":
+            return f"{self.exchange}_{self.symbol}_OPT_{self.expiry}_{self.strike}_{self.side}"
+        if self.expiry is not None:
+            return f"{self.exchange}_{self.symbol}_FUT_{self.expiry}"
+        return f"{self.exchange}_{self.symbol}"
+
+    def request_fields(self) -> dict:
+        fields = {"stock_code": self.symbol, "exch_code": self.exchange, "product_type": self.product}
+        if self.expiry is not None:
+            fields.update(
+                expiry_date=datetime.combine(self.expiry, time(7)).strftime(WIRE_FORMAT),
+                right=OPTION_RIGHTS.get(self.side, "others"),
+                strike_price=self.strike or "0",
+            )
+        return fields
+
+    def accepts(self, row: dict) -> bool:
+        if self.expiry is None:
+            return True
+        if (
+            str(row.get("stock_code", "")).upper() != self.symbol
+            or str(row.get("exchange_code", "")).upper() != self.exchange
+            or str(row.get("product_type", "")).lower().rstrip("s") != self.product.rstrip("s")
+        ):
+            return False
+        expiry = str(row.get("expiry_date", "")).strip()
+        for pattern in ("%d-%b-%Y", "%d-%b-%y", "%Y-%m-%d"):
+            try:
+                matches_expiry = datetime.strptime(expiry, pattern).date() == self.expiry
+                break
+            except ValueError:
+                continue
+        else:
+            return False
+        if not matches_expiry or self.product == "futures":
+            return matches_expiry
+        right = str(row.get("right", "")).lower().strip()
+        if right not in {self.side.lower(), OPTION_RIGHTS[self.side]}:
+            return False
+        try:
+            return Decimal(str(row.get("strike_price"))) == Decimal(self.strike)
+        except InvalidOperation:
+            return False
 
 
 def field(payload: dict, name: str, limit: int = 120) -> str:
@@ -90,7 +147,7 @@ def plan(payload: dict):
     return interval, first, last, requests_to_make
 
 
-def selections(payload: dict) -> list[tuple[str, str]]:
+def selections(payload: dict, catalog) -> list[MarketInstrument]:
     entries = payload.get("instruments", [payload])
     if not isinstance(entries, list) or not entries or not all(isinstance(item, dict) for item in entries):
         raise ValueError("Enter at least one stock or index.")
@@ -98,11 +155,45 @@ def selections(payload: dict) -> list[tuple[str, str]]:
         raise ValueError(REQUEST_LIMIT_MESSAGE)
     result = []
     for item in entries:
-        exchange = field(item, "exchange")
-        if exchange not in MASTER_FILES:
-            raise ValueError("Choose NSE or BSE for each instrument.")
-        result.append((exchange, field(item, "instrument")))
+        product = item.get("product", "cash")
+        if product == "cash":
+            exchange = field(item, "exchange")
+            if exchange not in MASTER_FILES:
+                raise ValueError("Choose NSE or BSE for each cash instrument.")
+            result.append(MarketInstrument(exchange, catalog.resolve(field(item, "instrument"), exchange)))
+        elif product in ("futures", "options"):
+            result.append(nifty_selection(item, product))
+        else:
+            raise ValueError("Choose stocks and indices, NIFTY futures, or NIFTY options.")
     return result
+
+
+def nifty_selection(item: dict, product: str) -> MarketInstrument:
+    if item.get("exchange", "NFO") != "NFO" or item.get("instrument", "NIFTY") != "NIFTY":
+        raise ValueError("Derivatives downloads support NIFTY contracts on NFO.")
+    try:
+        value = item.get("expiry", "")
+        expiry = date.fromisoformat(value)
+        if value != expiry.isoformat():
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Choose a NIFTY contract expiry in YYYY-MM-DD format.") from None
+    if product == "futures":
+        if item.get("side") or item.get("strike"):
+            raise ValueError("Choose an expiry only for NIFTY futures.")
+        return MarketInstrument("NFO", "NIFTY", product, expiry)
+    side = item.get("side")
+    if side not in ("CE", "PE"):
+        raise ValueError("Choose CE or PE for each NIFTY option.")
+    strike = normalize_strike(str(item.get("strike", "")).strip())
+    return MarketInstrument("NFO", "NIFTY", product, expiry, strike, side)
+
+
+def contract_period(instrument, request_windows):
+    if instrument.expiry is None or request_windows[-1][1].date() <= instrument.expiry:
+        return request_windows
+    stop = datetime.combine(instrument.expiry + timedelta(days=1), time.min)
+    return [(start, min(end, stop)) for start, end in request_windows if start < stop]
 
 
 def numeric(value):
@@ -118,21 +209,21 @@ def numeric(value):
 
 
 def collect_bars(session, app_key, token, instrument, interval, request_windows, deadline):
-    exchange, symbol = instrument
     bars = {}
+    contract_fields = instrument.request_fields()
     for start, end in request_windows:
         if deadline is not None and monotonic() >= deadline:
             raise BrokerError("The hosted export ran out of time. Select fewer instruments or shorten the date range.")
         params = {
-            "stock_code": symbol,
-            "exch_code": exchange,
-            "product_type": "cash",
+            **contract_fields,
             "interval": interval,
             "from_date": start.strftime(WIRE_FORMAT),
             "to_date": end.strftime(WIRE_FORMAT),
         }
         try:
             for row in historical_bars(session, app_key, token, params):
+                if not instrument.accepts(row):
+                    raise BrokerError("Breeze returned candles for a different contract.")
                 timestamp = datetime.fromisoformat(row["datetime"])
                 if timestamp.tzinfo is not None:
                     timestamp = timestamp.astimezone(IST).replace(tzinfo=None)
@@ -143,12 +234,17 @@ def collect_bars(session, app_key, token, instrument, interval, request_windows,
     return bars
 
 
-def csv_content(bars, exchange, symbol, interval) -> bytes:
+def csv_content(bars, instrument, interval) -> bytes:
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(("timestamp_ist", "exchange", "breeze_code", "timeframe", *FIELDS))
+    columns = ("exchange", "breeze_code", "timeframe")
+    details = (instrument.exchange, instrument.symbol, interval)
+    if instrument.expiry is not None:
+        columns += ("product_type", "expiry_date", "strike_price", "option_type")
+        details += (instrument.product, instrument.expiry, instrument.strike, instrument.side)
+    writer.writerow(("timestamp_ist", *columns, *FIELDS))
     for timestamp, values in sorted(bars.items()):
-        writer.writerow((timestamp.replace(tzinfo=IST).isoformat(), exchange, symbol, interval, *values))
+        writer.writerow((timestamp.replace(tzinfo=IST).isoformat(), *details, *values))
     return output.getvalue().encode("utf-8")
 
 
@@ -159,24 +255,27 @@ def export(payload: dict, catalog, *, time_budget: int | None = None) -> Downloa
     login_token = field(payload, "loginToken", 512)
     if not app_key.isascii() or any(ord(char) < 33 for char in app_key):
         raise ValueError("Enter the Breeze app key without spaces.")
-    selected = selections(payload)
-    instruments = dict.fromkeys((exchange, catalog.resolve(query, exchange)) for exchange, query in selected)
-    if len(instruments) * len(request_windows) > MAX_WINDOWS:
+    selected = selections(payload, catalog)
+    instruments = {instrument: contract_period(instrument, request_windows) for instrument in dict.fromkeys(selected)}
+    window_count = sum(map(len, instruments.values()))
+    if not window_count:
+        raise ValueError("The trading date range starts after the selected contract expiry.")
+    if window_count > MAX_WINDOWS:
         raise ValueError(REQUEST_LIMIT_MESSAGE)
 
     files = []
     candles = empty = 0
     with requests.Session() as session:
         token = open_session(session, app_key, login_token)
-        for exchange, symbol in instruments:
+        for instrument, contract_windows in instruments.items():
             try:
-                bars = collect_bars(session, app_key, token, (exchange, symbol), interval, request_windows, deadline)
+                bars = collect_bars(session, app_key, token, instrument, interval, contract_windows, deadline)
             except BrokerError as error:
                 if len(selected) > 1:
-                    raise BrokerError(f"{exchange} {symbol}: {error}") from None
+                    raise BrokerError(f"{instrument.label}: {error}") from None
                 raise
-            filename = f"{exchange}_{symbol}_{interval}_{first}_{last}.csv"
-            files.append((filename, csv_content(bars, exchange, symbol, interval)))
+            filename = f"{instrument.label}_{interval}_{first}_{last}.csv"
+            files.append((filename, csv_content(bars, instrument, interval)))
             candles += len(bars)
             empty += not bars
 

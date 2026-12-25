@@ -86,6 +86,11 @@ def make_routes(catalog=None, *, hosted=False):
                     self.json(HTTPStatus.OK, catalog.search(query, exchange))
                 except BrokerError as error:
                     self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+            elif path == "/api/contracts":
+                try:
+                    self.json(HTTPStatus.OK, catalog.contracts())
+                except BrokerError as error:
+                    self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:
                 self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 

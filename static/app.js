@@ -6,6 +6,11 @@ const suggestions = $("instruments");
 const lookup = $("lookup");
 const added = $("selected-instruments");
 const add = $("add-instrument");
+const product = $("product");
+const expiry = $("expiry");
+const manualExpiry = $("manual-expiry");
+const optionSide = $("option-side");
+const strike = $("strike");
 const interval = $("interval");
 const startDate = $("fromDate");
 const endDate = $("toDate");
@@ -28,10 +33,24 @@ endDate.value = today;
 let searchTimer;
 let searchVersion = 0;
 let highlighted = -1;
+let contracts = null;
+let loadingContracts = false;
+let derivativeDraft = false;
 const selected = [];
 const listHint = "Paste a list separated by commas or new lines.";
 
 function pendingInstruments() {
+  if (product.value !== "cash") {
+    if (!derivativeDraft || contractInputError()) return [];
+    return [{
+      product: product.value,
+      expiry: expiryDate(),
+      side: product.value === "options" ? optionSide.value : "",
+      strike: product.value === "options" ? strike.value.trim() : "",
+      exchange: "NFO",
+      instrument: "NIFTY",
+    }];
+  }
   return instrument.value.split(/[,\r\n]+/)
     .map((name) => name.trim())
     .filter(Boolean)
@@ -39,7 +58,16 @@ function pendingInstruments() {
 }
 
 function entryKey(item) {
+  if (item.product && item.product !== "cash") {
+    return [item.product, item.expiry, item.side, Number(item.strike)].join(":");
+  }
   return `${item.exchange}:${item.instrument.toUpperCase().replace(/\s+/g, " ")}`;
+}
+
+function selectionLabel(item) {
+  if (item.product === "futures") return `NIFTY FUT · ${item.expiry}`;
+  if (item.product === "options") return `NIFTY · ${item.expiry} · ${item.strike} ${item.side}`;
+  return `${item.exchange} · ${item.instrument}`;
 }
 
 function entriesForDownload() {
@@ -62,15 +90,15 @@ function renderSelection() {
   for (const [index, item] of selected.entries()) {
     const chip = document.createElement("li");
     const name = document.createElement("span");
-    name.textContent = `${item.exchange} · ${item.instrument}`;
+    name.textContent = selectionLabel(item);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
-    remove.setAttribute("aria-label", `Remove ${item.instrument} (${item.exchange})`);
+    remove.setAttribute("aria-label", `Remove ${selectionLabel(item)}`);
     remove.addEventListener("click", () => {
       selected.splice(index, 1);
       renderSelection();
-      instrument.focus();
+      (product.value === "cash" ? instrument : expiry).focus();
     });
     chip.append(name, remove);
     added.append(chip);
@@ -101,6 +129,87 @@ function updateEditor() {
   add.disabled = !pendingInstruments().length;
   updateDownloadButton();
 }
+
+function expiryDate() {
+  return expiry.value === "manual" ? manualExpiry.value : expiry.value;
+}
+
+function contractInputError() {
+  if (!expiryDate()) return "Choose a NIFTY contract expiry.";
+  if (product.value === "futures") return "";
+  if (!optionSide.value) return "Choose CE or PE for the NIFTY option.";
+  const value = strike.value.trim();
+  if (!/^[0-9]{1,8}(?:\.[0-9]{1,4})?$/.test(value) || Number(value) <= 0) {
+    return "Enter a positive NIFTY option strike price.";
+  }
+  return "";
+}
+
+function updateContractFields() {
+  $("manual-expiry-field").hidden = expiry.value !== "manual";
+  const strikes = contracts?.options[expiryDate()]?.[optionSide.value] ?? [];
+  $("strike-list").replaceChildren(...strikes.map((value) => new Option(value)));
+  updateEditor();
+}
+
+function showExpiryChoices() {
+  const previous = expiry.value;
+  const dates = product.value === "futures" ? contracts?.futures ?? [] : Object.keys(contracts?.options ?? {});
+  expiry.replaceChildren(new Option("Choose expiry", ""), ...dates.map((date) => new Option(date)),
+    new Option("Enter an expiry date", "manual"));
+  expiry.value = previous === "manual" || dates.includes(previous) ? previous : "";
+  updateContractFields();
+}
+
+async function loadListedContracts() {
+  if (contracts || loadingContracts) return;
+  loadingContracts = true;
+  lookup.textContent = "Loading listed NIFTY expiries…";
+  try {
+    const response = await fetch("/api/contracts");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    contracts = data;
+    if (product.value !== "cash") {
+      showExpiryChoices();
+      lookup.textContent = "Add contracts to combine them in one ZIP.";
+    }
+  } catch (error) {
+    if (product.value !== "cash") {
+      lookup.textContent = error.message || "Could not load listed contracts. You can enter the expiry manually.";
+    }
+  } finally {
+    loadingContracts = false;
+  }
+}
+
+product.addEventListener("change", () => {
+  closeSuggestions();
+  const cash = product.value === "cash";
+  $("cash-fields").hidden = !cash;
+  $("contract-fields").hidden = cash;
+  $("option-fields").hidden = product.value !== "options";
+  derivativeDraft = false;
+  expiry.value = manualExpiry.value = optionSide.value = strike.value = "";
+  if (cash) {
+    scheduleLookup();
+  } else {
+    showExpiryChoices();
+    lookup.textContent = loadingContracts ? "Loading listed NIFTY expiries…" : "Add contracts to combine them in one ZIP.";
+    loadListedContracts();
+  }
+});
+
+for (const field of [expiry, manualExpiry, optionSide]) {
+  field.addEventListener("change", () => {
+    derivativeDraft = true;
+    updateContractFields();
+  });
+}
+strike.addEventListener("input", () => {
+  derivativeDraft = true;
+  updateEditor();
+});
 
 function chooseSuggestion(item, token) {
   const symbol = /[,\r\n]/.test(item.symbol) ? item.code : item.symbol;
@@ -168,11 +277,20 @@ instrument.addEventListener("click", scheduleLookup);
 instrument.addEventListener("blur", closeSuggestions);
 exchange.addEventListener("change", scheduleLookup);
 add.addEventListener("click", () => {
+  if (!pendingInstruments().length) return;
   selected.splice(0, selected.length, ...entriesForDownload());
-  instrument.value = "";
-  scheduleLookup();
+  if (product.value === "cash") {
+    instrument.value = "";
+    scheduleLookup();
+    instrument.focus();
+  } else {
+    derivativeDraft = false;
+    strike.value = "";
+    if (product.value === "futures") expiry.value = manualExpiry.value = "";
+    updateContractFields();
+    (product.value === "options" ? strike : expiry).focus();
+  }
   renderSelection();
-  instrument.focus();
 });
 instrument.addEventListener("keydown", (event) => {
   if (event.isComposing || suggestions.hidden) return;
@@ -212,6 +330,13 @@ function message(text, state = "") {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (submit.disabled) return;
+  if (product.value !== "cash" && (derivativeDraft || !selected.length)) {
+    const error = contractInputError();
+    if (error) {
+      message(error, "error");
+      return;
+    }
+  }
   const entries = entriesForDownload();
   if (!entries.length) {
     message("Enter at least one stock or index.", "error");

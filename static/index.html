@@ -19,7 +19,14 @@
       <div class="panels">
         <section aria-labelledby="query-heading">
           <h2 id="query-heading">Market data</h2>
-          <div class="instrument-row">
+          <label for="product">Instrument type
+            <select id="product">
+              <option value="cash">Stocks and spot indices</option>
+              <option value="futures">NIFTY futures</option>
+              <option value="options">NIFTY options</option>
+            </select>
+          </label>
+          <div class="instrument-row" id="cash-fields">
             <div class="instrument-field">
               <label for="instrument">Stocks or indices
                 <textarea id="instrument" rows="2" maxlength="11000" spellcheck="false"
@@ -35,9 +42,37 @@
                 <option>BSE</option>
               </select>
             </label>
+          </div>
+          <div id="contract-fields" hidden>
+            <label for="expiry">NIFTY expiry
+              <select id="expiry">
+                <option value="">Choose expiry</option>
+                <option value="manual">Enter an expiry date</option>
+              </select>
+            </label>
+            <label for="manual-expiry" id="manual-expiry-field" hidden>Expiry date
+              <input type="date" id="manual-expiry">
+            </label>
+            <div class="pair" id="option-fields" hidden>
+              <label for="option-side">Option type
+                <select id="option-side">
+                  <option value="">Choose CE or PE</option>
+                  <option value="CE">CE · Call</option>
+                  <option value="PE">PE · Put</option>
+                </select>
+              </label>
+              <label for="strike">Strike price
+                <input id="strike" type="text" inputmode="decimal" list="strike-list"
+                       maxlength="13" placeholder="e.g. 25000">
+                <datalist id="strike-list"></datalist>
+              </label>
+            </div>
+            <p class="hint contract-note">Use a manual expiry for an expired contract. Downloads skip dates after expiry.</p>
+          </div>
+          <div class="instrument-actions">
+            <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
             <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
           </div>
-          <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
           <ul id="selected-instruments" aria-label="Instruments added to this download" hidden></ul>
 
           <label for="interval">Candle timeframe

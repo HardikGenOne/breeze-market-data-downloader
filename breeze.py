@@ -5,6 +5,8 @@ import io
 import re
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime
+from decimal import Decimal
 from threading import Lock
 from zipfile import BadZipFile, ZipFile
 
@@ -21,6 +23,7 @@ SUGGESTED_SYMBOLS = {
     "BSE": ("SBIN", "RELIANCE", "TCS", "INFY", "HDFCBANK", "SENSEX"),
 }
 CODE_PATTERN = re.compile(r"[A-Z0-9][A-Z0-9._&-]{0,29}")
+STRIKE_PATTERN = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,4})?")
 ALIASES = {"BANKNIFTY": "NIFTY BANK", "NIFTY50": "NIFTY 50", "FINNIFTY": "NIFTY FIN SERVICE",
            "MIDCPNIFTY": "NIFTY MID SELECT", "NIFTYMIDCAPSELECT": "NIFTY MID SELECT"}
 
@@ -60,20 +63,57 @@ def instrument_master(content: bytes) -> list[Instrument]:
     return list(instruments.values())
 
 
+def normalize_strike(value: str) -> str:
+    if not STRIKE_PATTERN.fullmatch(value) or Decimal(value) <= 0:
+        raise ValueError("Enter a positive NIFTY option strike price.")
+    number = format(Decimal(value), "f")
+    return number.rstrip("0").rstrip(".") if "." in number else number
+
+
+def nifty_contract_master(content: bytes) -> dict:
+    futures = set()
+    options = {}
+    with ZipFile(io.BytesIO(content)) as archive, archive.open("FONSEScripMaster.txt") as file:
+        rows = csv.DictReader(io.TextIOWrapper(file, encoding="utf-8-sig"), skipinitialspace=True)
+        for row in rows:
+            product = row["InstrumentName"]
+            if row["ShortName"] != "NIFTY" or product not in {"FUTIDX", "OPTIDX"}:
+                continue
+            expiry = datetime.strptime(row["ExpiryDate"], "%d-%b-%Y").date().isoformat()
+            if product == "FUTIDX":
+                futures.add(expiry)
+            elif row["OptionType"] in {"CE", "PE"}:
+                sides = options.setdefault(expiry, {"CE": set(), "PE": set()})
+                sides[row["OptionType"]].add(normalize_strike(row["StrikePrice"]))
+    return {
+        "futures": sorted(futures),
+        "options": {
+            expiry: {side: sorted(strikes, key=Decimal) for side, strikes in options[expiry].items()}
+            for expiry in sorted(options)
+        },
+    }
+
+
+def download_master() -> bytes:
+    response = requests.get(MASTER_URL, timeout=(8, 35), verify=certifi.where())
+    response.raise_for_status()
+    return response.content
+
+
 class Catalog:
     def __init__(self):
         self.lock = Lock()
         self.instruments = []
         self.expires = 0.0
+        self.nifty_contracts = None
+        self.contracts_expire = 0.0
 
     def get(self) -> list[Instrument]:
         with self.lock:
             if time.monotonic() < self.expires:
                 return self.instruments
             try:
-                response = requests.get(MASTER_URL, timeout=(8, 35), verify=certifi.where())
-                response.raise_for_status()
-                instruments = instrument_master(response.content)
+                instruments = instrument_master(download_master())
                 if not instruments:
                     raise ValueError
             except (requests.RequestException, BadZipFile, UnicodeError, KeyError, ValueError, csv.Error):
@@ -83,6 +123,22 @@ class Catalog:
             self.instruments = instruments
             self.expires = time.monotonic() + 8 * 60 * 60
             return self.instruments
+
+    def contracts(self) -> dict:
+        with self.lock:
+            if self.nifty_contracts is not None and time.monotonic() < self.contracts_expire:
+                return self.nifty_contracts
+            try:
+                contracts = nifty_contract_master(download_master())
+                if not contracts["futures"] or not contracts["options"]:
+                    raise ValueError
+            except (requests.RequestException, BadZipFile, UnicodeError, KeyError, TypeError, ValueError, csv.Error):
+                if self.nifty_contracts is not None:
+                    return self.nifty_contracts
+                raise BrokerError("Listed NIFTY contracts are unavailable. Enter the expiry and strike manually.") from None
+            self.nifty_contracts = contracts
+            self.contracts_expire = time.monotonic() + 8 * 60 * 60
+            return contracts
 
     def search(self, query: str, exchange: str) -> list[dict]:
         query = " ".join(query.upper().split())

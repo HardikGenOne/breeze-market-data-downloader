@@ -12,6 +12,8 @@ Open [the downloader](http://127.0.0.1:8765). Enter an ICICI Breeze app key and 
 
 Intraday time inputs apply to each selected date in India Standard Time. The end time is exclusive. One instrument downloads as a CSV. A ZIP contains one CSV per distinct exchange and instrument. All files use the same timeframe and date range and include IST timestamps, OHLC, volume and open interest when Breeze supplies it. If Breeze returns candles for only some instruments, the others have header-only CSV files. Reduce the date range or the number of instruments if the batch exceeds the Breeze request limit.
 
+Choose **NIFTY futures** or **NIFTY options** from **Instrument type** to download a contract on NFO. Pick a listed expiry or enter an expiry date manually for historical contracts. For options, also choose CE (call) or PE (put) and enter or select a strike. Dates after a contract's expiry are skipped. A derivatives CSV includes the contract type and expiry, plus the strike and CE/PE for options. Use **Add** to combine multiple contracts or mix contracts and cash instruments in one ZIP. Available candles and intervals depend on Breeze's historical coverage.
+
 The server binds to loopback and sends credentials to ICICI over verified HTTPS. Credentials are accepted only through the page and are kept in memory while the request runs. CSVs are returned to the browser. Historical availability varies by instrument, exchange and candle interval.
 
 [ICICI Breeze API reference](https://api.icicidirect.com/breezeapi/documents/index.html)
