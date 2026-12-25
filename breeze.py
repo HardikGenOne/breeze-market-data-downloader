@@ -16,6 +16,10 @@ MASTER_URL = "https://directlink.icicidirect.com/MotherAppMaster/SecurityMaster.
 CUSTOMER_URL = "https://api.icicidirect.com/breezeapi/api/v1/customerdetails"
 HISTORY_URL = "https://breezeapi.icicidirect.com/api/v2/historicalcharts"
 MASTER_FILES = {"NSE": "NSEScripMaster.txt", "BSE": "BSEScripMaster.txt"}
+SUGGESTED_SYMBOLS = {
+    "NSE": ("SBIN", "RELIANCE", "TCS", "INFY", "HDFCBANK", "NIFTY 50"),
+    "BSE": ("SBIN", "RELIANCE", "TCS", "INFY", "HDFCBANK", "SENSEX"),
+}
 CODE_PATTERN = re.compile(r"[A-Z0-9][A-Z0-9._&-]{0,29}")
 ALIASES = {"BANKNIFTY": "NIFTY BANK", "NIFTY50": "NIFTY 50", "FINNIFTY": "NIFTY FIN SERVICE",
            "MIDCPNIFTY": "NIFTY MID SELECT", "NIFTYMIDCAPSELECT": "NIFTY MID SELECT"}
@@ -82,8 +86,14 @@ class Catalog:
 
     def search(self, query: str, exchange: str) -> list[dict]:
         query = " ".join(query.upper().split())
-        if len(query) < 2:
-            return []
+        if not query:
+            symbols = SUGGESTED_SYMBOLS[exchange]
+            suggested = {}
+            for item in self.get():
+                symbol = item.symbol.upper()
+                if item.exchange == exchange and symbol in symbols:
+                    suggested.setdefault(symbol, item)
+            return [suggested[symbol].label() for symbol in symbols if symbol in suggested]
         query = ALIASES.get(query.replace(" ", ""), query)
         matches = []
         for item in self.get():
@@ -105,7 +115,7 @@ class Catalog:
     def resolve(self, query: str, exchange: str) -> str:
         value = " ".join(query.upper().split())
         try:
-            matches = self.search(value, exchange) if len(value) > 1 else []
+            matches = self.search(value, exchange) if value else []
         except BrokerError:
             if CODE_PATTERN.fullmatch(value):
                 return value

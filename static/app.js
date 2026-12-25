@@ -27,21 +27,28 @@ endDate.value = today;
 
 let searchTimer;
 let searchVersion = 0;
+let highlighted = -1;
 const selected = [];
+const listHint = "Paste a list separated by commas or new lines.";
 
-function pendingInstrument() {
-  const name = instrument.value.trim();
-  return name ? { instrument: name, exchange: exchange.value } : null;
+function pendingInstruments() {
+  return instrument.value.split(/[,\r\n]+/)
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .map((name) => ({ instrument: name, exchange: exchange.value }));
 }
 
-function isSelected(item) {
-  return selected.some((entry) => entry.exchange === item.exchange
-    && entry.instrument.toUpperCase() === item.instrument.toUpperCase());
+function entryKey(item) {
+  return `${item.exchange}:${item.instrument.toUpperCase().replace(/\s+/g, " ")}`;
 }
 
 function entriesForDownload() {
-  const pending = pendingInstrument();
-  return pending && !isSelected(pending) ? [...selected, pending] : [...selected];
+  const entries = new Map();
+  for (const item of [...selected, ...pendingInstruments()]) {
+    const key = entryKey(item);
+    if (!entries.has(key)) entries.set(key, item);
+  }
+  return [...entries.values()];
 }
 
 function updateDownloadButton() {
@@ -72,15 +79,71 @@ function renderSelection() {
   updateDownloadButton();
 }
 
-function scheduleLookup() {
+function activeToken() {
+  const { value, selectionStart: caret } = instrument;
+  const start = value.slice(0, caret).search(/[^,\r\n]*$/);
+  const nextSeparator = value.slice(caret).search(/[,\r\n]/);
+  const end = nextSeparator === -1 ? value.length : caret + nextSeparator;
+  return { start, end, query: value.slice(start, end).trim() };
+}
+
+function closeSuggestions() {
   clearTimeout(searchTimer);
-  const version = ++searchVersion;
-  const query = instrument.value.trim();
+  searchVersion += 1;
+  highlighted = -1;
   suggestions.replaceChildren();
-  lookup.textContent = "";
-  add.disabled = !query;
+  suggestions.hidden = true;
+  instrument.setAttribute("aria-expanded", "false");
+  instrument.removeAttribute("aria-activedescendant");
+}
+
+function updateEditor() {
+  add.disabled = !pendingInstruments().length;
   updateDownloadButton();
-  if (query.length < 2) return;
+}
+
+function chooseSuggestion(item, token) {
+  const symbol = /[,\r\n]/.test(item.symbol) ? item.code : item.symbol;
+  const separator = instrument.value[token.start - 1] === "," ? " " : "";
+  instrument.setRangeText(separator + symbol, token.start, token.end, "end");
+  closeSuggestions();
+  updateEditor();
+  lookup.textContent = `${item.name} · Breeze code ${item.code}`;
+}
+
+function showSuggestions(items, token) {
+  const used = new Set(entriesForDownload().map(entryKey));
+  for (const item of items) {
+    if (!token.query && [item.symbol, item.code, item.name]
+      .some((instrument) => used.has(entryKey({ instrument, exchange: item.exchange })))) continue;
+
+    const option = document.createElement("li");
+    option.id = `instrument-option-${suggestions.children.length}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", "false");
+    const symbol = document.createElement("strong");
+    symbol.textContent = item.symbol;
+    const name = document.createElement("span");
+    name.textContent = `${item.name} · ${item.code}`;
+    option.append(symbol, name);
+    option.addEventListener("mousedown", (event) => event.preventDefault());
+    option.addEventListener("click", () => chooseSuggestion(item, token));
+    suggestions.append(option);
+  }
+  suggestions.hidden = !suggestions.children.length;
+  instrument.setAttribute("aria-expanded", String(!suggestions.hidden));
+}
+
+function scheduleLookup() {
+  closeSuggestions();
+  updateEditor();
+  lookup.textContent = listHint;
+  if (document.activeElement !== instrument) return;
+
+  const token = activeToken();
+  const { query } = token;
+  if (!query && !token.start) return;
+  const version = searchVersion;
   searchTimer = setTimeout(async () => {
     const params = new URLSearchParams({ q: query, exchange: exchange.value });
     try {
@@ -88,16 +151,8 @@ function scheduleLookup() {
       const result = await response.json();
       if (version !== searchVersion) return;
       if (!response.ok) throw new Error(result.error);
-      for (const item of result) {
-        const option = document.createElement("option");
-        option.value = item.symbol;
-        option.label = `${item.name} · ${item.code}`;
-        suggestions.append(option);
-      }
-      if (result.length === 1 || result[0]?.symbol.toUpperCase() === query.toUpperCase()) {
-        const item = result[0];
-        lookup.textContent = `${item.name} · Breeze code ${item.code}`;
-      } else if (!result.length) {
+      showSuggestions(result, token);
+      if (query && !result.length) {
         lookup.textContent = "No matches. You can enter a Breeze code directly.";
       }
     } catch (error) {
@@ -108,21 +163,39 @@ function scheduleLookup() {
   }, 220);
 }
 instrument.addEventListener("input", scheduleLookup);
+instrument.addEventListener("focus", scheduleLookup);
+instrument.addEventListener("click", scheduleLookup);
+instrument.addEventListener("blur", closeSuggestions);
 exchange.addEventListener("change", scheduleLookup);
 add.addEventListener("click", () => {
-  const item = pendingInstrument();
-  if (!item) return;
-  if (!isSelected(item)) selected.push(item);
+  selected.splice(0, selected.length, ...entriesForDownload());
   instrument.value = "";
   scheduleLookup();
   renderSelection();
   instrument.focus();
 });
 instrument.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.isComposing) {
+  if (event.isComposing || suggestions.hidden) return;
+  if (event.key === "Escape") {
     event.preventDefault();
-    add.click();
+    closeSuggestions();
+  } else if (event.key === "Enter" && highlighted >= 0) {
+    event.preventDefault();
+    suggestions.children[highlighted].click();
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    suggestions.children[highlighted]?.setAttribute("aria-selected", "false");
+    const length = suggestions.children.length;
+    const offset = event.key === "ArrowDown" ? 1 : -1;
+    highlighted = highlighted < 0 && offset < 0 ? length - 1 : (highlighted + offset + length) % length;
+    const option = suggestions.children[highlighted];
+    option.setAttribute("aria-selected", "true");
+    instrument.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
   }
+});
+instrument.addEventListener("keyup", (event) => {
+  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) scheduleLookup();
 });
 
 interval.addEventListener("change", () => {

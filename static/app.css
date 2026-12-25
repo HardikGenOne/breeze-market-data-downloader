@@ -22,18 +22,32 @@ section { padding: clamp(18px, 4vw, 35px); min-width: 0; }
 section + section { border-left: 1px solid var(--border); background: #fbfcfe; }
 h2 { margin: 0 0 18px; font-size: 1.15rem; letter-spacing: -.01em; }
 label { display: grid; gap: 5px; color: var(--ink); font-size: .86rem; font-weight: 620; min-width: 0; }
-input, select {
+input, select, textarea {
   width: 100%; min-width: 0; min-height: 43px; border: 1px solid #cbd4e1;
   border-radius: 7px; background: white; padding: 8px 10px; color: var(--ink); font: inherit;
   font-weight: 450;
 }
-input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 2px solid #3f6cd6; outline-offset: 2px; }
-input::placeholder { color: #66748a; opacity: 1; }
+textarea { display: block; resize: vertical; line-height: 1.45; }
+input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2px solid #3f6cd6; outline-offset: 2px; }
+input::placeholder, textarea::placeholder { color: #66748a; opacity: 1; }
 .instrument-row, .pair { display: grid; gap: 12px; }
 .instrument-row { grid-template-columns: minmax(0, 1fr) 84px auto; align-items: end; }
 .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hint { font-size: .83rem; }
 .lookup { min-height: 1.15em; margin: 3px 0 10px; }
+.instrument-field { position: relative; min-width: 0; }
+#instruments {
+  position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 1;
+  list-style: none; padding: 4px; margin: 0; max-height: 235px; overflow: auto;
+  background: white; border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 7px 19px #1823381c;
+}
+#instruments li {
+  display: grid; gap: 2px; padding: 6px 8px; border-radius: 5px;
+  cursor: pointer; font-size: .85rem; overflow-wrap: anywhere;
+}
+#instruments li:hover, #instruments li[aria-selected="true"] { background: #edf2ff; }
+#instruments li span { color: var(--muted); font-size: .78rem; }
 #selected-instruments {
   list-style: none; padding: 0; margin: 0 0 18px;
   display: flex; flex-wrap: wrap; gap: 6px;

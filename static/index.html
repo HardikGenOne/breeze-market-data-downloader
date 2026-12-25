@@ -20,11 +20,15 @@
         <section aria-labelledby="query-heading">
           <h2 id="query-heading">Market data</h2>
           <div class="instrument-row">
-            <label for="instrument">Stock or index
-              <input id="instrument" list="instruments" maxlength="120"
-                     placeholder="Try Reliance or NIFTY 50" spellcheck="false" aria-describedby="lookup">
-              <datalist id="instruments"></datalist>
-            </label>
+            <div class="instrument-field">
+              <label for="instrument">Stocks or indices
+                <textarea id="instrument" rows="2" maxlength="11000" spellcheck="false"
+                          placeholder="SBIN, Reliance, NIFTY 50" aria-autocomplete="list"
+                          aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
+                          role="combobox"></textarea>
+              </label>
+              <ul id="instruments" role="listbox" aria-label="Instrument suggestions" hidden></ul>
+            </div>
             <label for="exchange">Exchange
               <select id="exchange">
                 <option>NSE</option>
@@ -33,7 +37,7 @@
             </label>
             <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
           </div>
-          <p class="hint lookup" id="lookup" aria-live="polite"></p>
+          <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
           <ul id="selected-instruments" aria-label="Instruments added to this download" hidden></ul>
 
           <label for="interval">Candle timeframe
