@@ -14,6 +14,16 @@ Intraday time inputs apply to each selected date in India Standard Time. The end
 
 Choose **NIFTY futures** or **NIFTY options** from **Instrument type** to download a contract on NFO. Pick a listed expiry or enter an expiry date manually for historical contracts. For options, also choose CE (call) or PE (put) and enter or select a strike. Dates after a contract's expiry are skipped. A derivatives CSV includes the contract type and expiry, plus the strike and CE/PE for options. Use **Add** to combine multiple contracts or mix contracts and cash instruments in one ZIP. Available candles and intervals depend on Breeze's historical coverage.
 
+Select **Past 6 months** to browse expired NIFTY contracts. The options list separates weekly and monthly expiries. The dates and strike choices come from NSE's final F&O bhavcopy for each actual expiry day. An expiring NIFTY future in the same report identifies the monthly cycle. The catalog stores contract terms only, and requests recent missing reports as the six-month window rolls forward. A strike shown in the list can still have gaps in Breeze's intraday history.
+
+### Option Greeks
+
+On an intraday timeframe, select **Include delta, gamma, vega and theta** and enter continuously compounded annual risk-free and dividend yield rates in percent. These are fixed model inputs for the export. The option CSV records both rates.
+
+The exporter matches each option close with the NIFTY spot close from the same Breeze interval and timestamp. It infers annualized implied volatility with the European Black–Scholes–Merton model. Time to expiry uses ACT/365 calendar time, evaluated at the candle's end, with 15:30 IST as the scheduled expiry close. Vega is per one percentage point of volatility. Theta is per calendar day. The results are per index-point price unit, without a lot multiplier. If a matching spot bar, traded option close, or feasible IV is unavailable, the Greek fields are blank and `greeks_status` records the reason. Daily data is still available through the regular export.
+
+[NSE final F&O reports](https://www.nseindia.com/all-reports-derivatives) · [NIFTY contract specifications](https://www.nseindia.com/static/products-services/equity-derivatives-nifty50) · [Black–Scholes formulas with continuous dividends](https://wws.macroption.com/black-scholes-formula/)
+
 The server binds to loopback and sends credentials to ICICI over verified HTTPS. Credentials are accepted only through the page and are kept in memory while the request runs. CSVs are returned to the browser. Historical availability varies by instrument, exchange and candle interval.
 
 [ICICI Breeze API reference](https://api.icicidirect.com/breezeapi/documents/index.html)

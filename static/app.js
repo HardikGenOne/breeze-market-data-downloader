@@ -7,10 +7,15 @@ const lookup = $("lookup");
 const added = $("selected-instruments");
 const add = $("add-instrument");
 const product = $("product");
+const expirySource = $("expiry-source");
+const expiryCycle = $("expiry-cycle");
 const expiry = $("expiry");
 const manualExpiry = $("manual-expiry");
 const optionSide = $("option-side");
 const strike = $("strike");
+const includeGreeks = $("include-greeks");
+const riskFree = $("risk-free-rate");
+const dividendYield = $("dividend-yield");
 const interval = $("interval");
 const startDate = $("fromDate");
 const endDate = $("toDate");
@@ -33,8 +38,8 @@ endDate.value = today;
 let searchTimer;
 let searchVersion = 0;
 let highlighted = -1;
-let contracts = null;
-let loadingContracts = false;
+const contractCatalogs = new Map();
+const loadingCatalogs = new Set();
 let derivativeDraft = false;
 const selected = [];
 const listHint = "Paste a list separated by commas or new lines.";
@@ -85,6 +90,19 @@ function updateDownloadButton() {
   }
 }
 
+function updateGreeksFields() {
+  const hasOptions = product.value === "options" || selected.some((item) => item.product === "options");
+  const daily = interval.value === "1day";
+  $("greeks-fields").hidden = !hasOptions;
+  includeGreeks.disabled = !hasOptions || daily;
+  const useRates = !includeGreeks.disabled && includeGreeks.checked;
+  $("greeks-rates").hidden = !useRates;
+  riskFree.disabled = dividendYield.disabled = !useRates;
+  riskFree.required = dividendYield.required = useRates;
+  $("greeks-hint").textContent = daily ? "Greeks require an intraday timeframe."
+    : "Uses matching intraday spot and option closes. Rates are fixed for this export.";
+}
+
 function renderSelection() {
   added.replaceChildren();
   for (const [index, item] of selected.entries()) {
@@ -105,6 +123,7 @@ function renderSelection() {
   }
   added.hidden = selected.length === 0;
   updateDownloadButton();
+  updateGreeksFields();
 }
 
 function activeToken() {
@@ -128,6 +147,7 @@ function closeSuggestions() {
 function updateEditor() {
   add.disabled = !pendingInstruments().length;
   updateDownloadButton();
+  updateGreeksFields();
 }
 
 function expiryDate() {
@@ -147,39 +167,60 @@ function contractInputError() {
 
 function updateContractFields() {
   $("manual-expiry-field").hidden = expiry.value !== "manual";
-  const strikes = contracts?.options[expiryDate()]?.[optionSide.value] ?? [];
+  const archive = expirySource.value === "historical";
+  const catalog = contractCatalogs.get(expirySource.value);
+  const series = catalog?.options[expiryDate()];
+  const strikes = (archive ? series?.strikes : series)?.[optionSide.value] ?? [];
   $("strike-list").replaceChildren(...strikes.map((value) => new Option(value)));
   updateEditor();
 }
 
 function showExpiryChoices() {
   const previous = expiry.value;
-  const dates = product.value === "futures" ? contracts?.futures ?? [] : Object.keys(contracts?.options ?? {});
+  const archive = expirySource.value === "historical";
+  const options = product.value === "options";
+  $("expiry-cycle-field").hidden = !(archive && options);
+  const catalog = contractCatalogs.get(expirySource.value);
+  const dates = options ? Object.keys(catalog?.options ?? {})
+    .filter((date) => !archive || catalog.options[date].cycle === expiryCycle.value) : catalog?.futures ?? [];
   expiry.replaceChildren(new Option("Choose expiry", ""), ...dates.map((date) => new Option(date)),
     new Option("Enter an expiry date", "manual"));
   expiry.value = previous === "manual" || dates.includes(previous) ? previous : "";
   updateContractFields();
 }
 
-async function loadListedContracts() {
-  if (contracts || loadingContracts) return;
-  loadingContracts = true;
-  lookup.textContent = "Loading listed NIFTY expiries…";
+function catalogHint(source, data) {
+  if (source !== "historical") return "Add contracts to combine them in one ZIP.";
+  if (data.unavailable_weeks) {
+    return "Some NSE reports were unavailable. Use a manual expiry for any missing contract.";
+  }
+  return "Strikes are from NSE expiry-day reports. Add contracts to combine them in one ZIP.";
+}
+
+async function loadContracts() {
+  const source = expirySource.value;
+  if (contractCatalogs.has(source)) {
+    lookup.textContent = catalogHint(source, contractCatalogs.get(source));
+    return;
+  }
+  lookup.textContent = source === "historical" ? "Loading historical NSE expiries…" : "Loading listed NIFTY expiries…";
+  if (loadingCatalogs.has(source)) return;
+  loadingCatalogs.add(source);
   try {
-    const response = await fetch("/api/contracts");
+    const response = await fetch(source === "historical" ? "/api/contracts?history=1" : "/api/contracts");
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
-    contracts = data;
-    if (product.value !== "cash") {
+    contractCatalogs.set(source, data);
+    if (product.value !== "cash" && expirySource.value === source) {
       showExpiryChoices();
-      lookup.textContent = "Add contracts to combine them in one ZIP.";
+      lookup.textContent = catalogHint(source, data);
     }
   } catch (error) {
-    if (product.value !== "cash") {
+    if (product.value !== "cash" && expirySource.value === source) {
       lookup.textContent = error.message || "Could not load listed contracts. You can enter the expiry manually.";
     }
   } finally {
-    loadingContracts = false;
+    loadingCatalogs.delete(source);
   }
 }
 
@@ -195,11 +236,18 @@ product.addEventListener("change", () => {
     scheduleLookup();
   } else {
     showExpiryChoices();
-    lookup.textContent = loadingContracts ? "Loading listed NIFTY expiries…" : "Add contracts to combine them in one ZIP.";
-    loadListedContracts();
+    loadContracts();
   }
 });
 
+for (const field of [expirySource, expiryCycle]) {
+  field.addEventListener("change", () => {
+    derivativeDraft = false;
+    expiry.value = manualExpiry.value = strike.value = "";
+    showExpiryChoices();
+    loadContracts();
+  });
+}
 for (const field of [expiry, manualExpiry, optionSide]) {
   field.addEventListener("change", () => {
     derivativeDraft = true;
@@ -320,7 +368,9 @@ interval.addEventListener("change", () => {
   const daily = interval.value === "1day";
   $("hours").hidden = daily;
   $("hours").disabled = daily;
+  updateGreeksFields();
 });
+includeGreeks.addEventListener("change", updateGreeksFields);
 
 function message(text, state = "") {
   status.textContent = text;
@@ -349,6 +399,11 @@ form.addEventListener("submit", async (event) => {
   try {
     const payload = Object.fromEntries(new FormData(form));
     payload.instruments = entries;
+    if (!includeGreeks.disabled && includeGreeks.checked) {
+      payload.includeGreeks = true;
+      payload.riskFreeRate = riskFree.value;
+      payload.dividendYield = dividendYield.value;
+    }
     const response = await fetch("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -370,9 +425,12 @@ form.addEventListener("submit", async (event) => {
     const count = Number(response.headers.get("X-Candle-Count"));
     const files = Number(response.headers.get("X-Instrument-Count"));
     const empty = Number(response.headers.get("X-Empty-Instrument-Count"));
-    const summary = entries.length > 1 ? ` across ${numbers.format(files)} CSV files` : "";
+    const summary = entries.length > 1 ? ` across ${numbers.format(files)} CSV ${files === 1 ? "file" : "files"}` : "";
     const missing = empty ? ` Breeze returned no candles for ${numbers.format(empty)} of those files.` : "";
-    message(`Downloaded ${numbers.format(count)} candles${summary}.${missing}`, "success");
+    const optionRows = Number(response.headers.get("X-Option-Row-Count"));
+    const greekRows = Number(response.headers.get("X-Greeks-Row-Count"));
+    const greekSummary = optionRows ? ` Greeks calculated for ${numbers.format(greekRows)} of ${numbers.format(optionRows)} option ${optionRows === 1 ? "candle" : "candles"}.` : "";
+    message(`Downloaded ${numbers.format(count)} ${count === 1 ? "candle" : "candles"}${summary}.${missing}${greekSummary}`, "success");
   } catch (error) {
     message(error.message || "Download failed. Try again.", "error");
   } finally {

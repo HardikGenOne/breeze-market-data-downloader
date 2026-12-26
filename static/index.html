@@ -44,6 +44,20 @@
             </label>
           </div>
           <div id="contract-fields" hidden>
+            <div class="pair">
+              <label for="expiry-source">Contract list
+                <select id="expiry-source">
+                  <option value="listed">Currently listed</option>
+                  <option value="historical">Past 6 months</option>
+                </select>
+              </label>
+              <label for="expiry-cycle" id="expiry-cycle-field" hidden>Expiry frequency
+                <select id="expiry-cycle">
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </label>
+            </div>
             <label for="expiry">NIFTY expiry
               <select id="expiry">
                 <option value="">Choose expiry</option>
@@ -94,6 +108,21 @@
             <div class="pair">
               <label for="fromTime">From <input type="time" id="fromTime" name="fromTime" value="09:15" required></label>
               <label for="toTime">Until <input type="time" id="toTime" name="toTime" value="15:30" required></label>
+            </div>
+          </fieldset>
+          <fieldset id="greeks-fields" hidden>
+            <legend>Option Greeks</legend>
+            <label class="checkline" for="include-greeks">
+              <input type="checkbox" id="include-greeks"> Include delta, gamma, vega and theta
+            </label>
+            <p id="greeks-hint" class="hint">Calculated from matching intraday NIFTY spot and option closes. Unusable rows are flagged in the CSV.</p>
+            <div class="pair greek-rates" id="greeks-rates" hidden>
+              <label for="risk-free-rate">Annual risk-free rate (%)
+                <input type="number" id="risk-free-rate" min="-20" max="100" step="any" placeholder="Enter rate">
+              </label>
+              <label for="dividend-yield">Annual dividend yield (%)
+                <input type="number" id="dividend-yield" min="0" max="100" step="any" placeholder="Enter yield">
+              </label>
             </div>
           </fieldset>
         </section>

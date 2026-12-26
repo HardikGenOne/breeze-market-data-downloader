@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from breeze import BrokerError, MASTER_FILES, historical_bars, normalize_strike, open_session
+from greeks import GREEK_COLUMNS, parse_inputs, row_greeks
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -31,6 +32,8 @@ class Download:
     candles: int
     instruments: int
     empty: int = 0
+    greeks_rows: int = 0
+    option_rows: int = 0
 
 
 @dataclass(frozen=True)
@@ -60,15 +63,18 @@ class MarketInstrument:
             )
         return fields
 
-    def accepts(self, row: dict) -> bool:
-        if self.expiry is None:
+    def accepts(self, row: dict, *, verify_cash=False) -> bool:
+        if self.expiry is None and not verify_cash:
             return True
         if (
             str(row.get("stock_code", "")).upper() != self.symbol
             or str(row.get("exchange_code", "")).upper() != self.exchange
-            or str(row.get("product_type", "")).lower().rstrip("s") != self.product.rstrip("s")
+            or (self.expiry is not None
+                and str(row.get("product_type", "")).lower().rstrip("s") != self.product.rstrip("s"))
         ):
             return False
+        if self.expiry is None:
+            return True
         expiry = str(row.get("expiry_date", "")).strip()
         for pattern in ("%d-%b-%Y", "%d-%b-%y", "%Y-%m-%d"):
             try:
@@ -208,7 +214,7 @@ def numeric(value):
     raise BrokerError("Breeze returned a nonnumeric market-data field.")
 
 
-def collect_bars(session, app_key, token, instrument, interval, request_windows, deadline):
+def collect_bars(session, app_key, token, instrument, interval, request_windows, deadline, *, verify_cash=False):
     bars = {}
     contract_fields = instrument.request_fields()
     for start, end in request_windows:
@@ -222,7 +228,7 @@ def collect_bars(session, app_key, token, instrument, interval, request_windows,
         }
         try:
             for row in historical_bars(session, app_key, token, params):
-                if not instrument.accepts(row):
+                if not instrument.accepts(row, verify_cash=verify_cash):
                     raise BrokerError("Breeze returned candles for a different contract.")
                 timestamp = datetime.fromisoformat(row["datetime"])
                 if timestamp.tzinfo is not None:
@@ -234,7 +240,7 @@ def collect_bars(session, app_key, token, instrument, interval, request_windows,
     return bars
 
 
-def csv_content(bars, instrument, interval) -> bytes:
+def csv_content(bars, instrument, interval, greek_inputs=None, spot=None, *, spot_failed=False) -> tuple[bytes, int]:
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     columns = ("exchange", "breeze_code", "timeframe")
@@ -242,10 +248,18 @@ def csv_content(bars, instrument, interval) -> bytes:
     if instrument.expiry is not None:
         columns += ("product_type", "expiry_date", "strike_price", "option_type")
         details += (instrument.product, instrument.expiry, instrument.strike, instrument.side)
-    writer.writerow(("timestamp_ist", *columns, *FIELDS))
+    writer.writerow(("timestamp_ist", *columns, *FIELDS, *(GREEK_COLUMNS if greek_inputs else ())))
+    calculated = 0
     for timestamp, values in sorted(bars.items()):
-        writer.writerow((timestamp.replace(tzinfo=IST).isoformat(), *details, *values))
-    return output.getvalue().encode("utf-8")
+        computed = ()
+        if greek_inputs:
+            spot_value = spot[timestamp][3] if timestamp in spot else ""
+            computed = row_greeks(timestamp, values[3], values[4], spot_value, instrument.expiry,
+                                  instrument.strike, instrument.side, INTERVALS[interval], greek_inputs,
+                                  spot_failed=spot_failed)
+            calculated += computed[-1] == "ok"
+        writer.writerow((timestamp.replace(tzinfo=IST).isoformat(), *details, *values, *computed))
+    return output.getvalue().encode("utf-8"), calculated
 
 
 def export(payload: dict, catalog, *, time_budget: int | None = None) -> Download:
@@ -256,15 +270,23 @@ def export(payload: dict, catalog, *, time_budget: int | None = None) -> Downloa
     if not app_key.isascii() or any(ord(char) < 33 for char in app_key):
         raise ValueError("Enter the Breeze app key without spaces.")
     selected = selections(payload, catalog)
+    greek_inputs = parse_inputs(payload, interval) if any(item.product == "options" for item in selected) else None
     instruments = {instrument: contract_period(instrument, request_windows) for instrument in dict.fromkeys(selected)}
     window_count = sum(map(len, instruments.values()))
     if not window_count:
         raise ValueError("The trading date range starts after the selected contract expiry.")
-    if window_count > MAX_WINDOWS:
+    spot_windows = {}
+    if greek_inputs:
+        for instrument, periods in instruments.items():
+            if instrument.product == "options":
+                for start, end in periods:
+                    spot_windows[start] = max(end, spot_windows.get(start, end))
+    if window_count + len(spot_windows) > MAX_WINDOWS:
         raise ValueError(REQUEST_LIMIT_MESSAGE)
 
-    files = []
-    candles = empty = 0
+    all_bars = {}
+    spot = {}
+    spot_failed = False
     with requests.Session() as session:
         token = open_session(session, app_key, login_token)
         for instrument, contract_windows in instruments.items():
@@ -274,18 +296,34 @@ def export(payload: dict, catalog, *, time_budget: int | None = None) -> Downloa
                 if len(selected) > 1:
                     raise BrokerError(f"{instrument.label}: {error}") from None
                 raise
-            filename = f"{instrument.label}_{interval}_{first}_{last}.csv"
-            files.append((filename, csv_content(bars, instrument, interval)))
-            candles += len(bars)
-            empty += not bars
+            all_bars[instrument] = bars
+        if spot_windows and any(bars for item, bars in all_bars.items() if item.product == "options"):
+            try:
+                spot = collect_bars(session, app_key, token, MarketInstrument("NSE", "NIFTY"),
+                                    interval, sorted(spot_windows.items()), deadline, verify_cash=True)
+            except BrokerError:
+                spot_failed = True
+
+    files = []
+    candles = empty = calculated = option_rows = 0
+    for instrument, bars in all_bars.items():
+        inputs = greek_inputs if instrument.product == "options" else None
+        filename = f"{instrument.label}_{interval}_{first}_{last}.csv"
+        content, computed = csv_content(bars, instrument, interval, inputs, spot, spot_failed=spot_failed)
+        files.append((filename, content))
+        candles += len(bars)
+        empty += not bars
+        calculated += computed
+        if inputs:
+            option_rows += len(bars)
 
     if len(selected) == 1:
         filename, content = files[0]
-        return Download(filename, content, "text/csv; charset=utf-8", candles, 1, empty)
+        return Download(filename, content, "text/csv; charset=utf-8", candles, 1, empty, calculated, option_rows)
 
     output = io.BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=4) as archive:
         for filename, content in files:
             archive.writestr(filename, content)
     filename = f"breeze_{interval}_{first}_{last}.zip"
-    return Download(filename, output.getvalue(), "application/zip", candles, len(instruments), empty)
+    return Download(filename, output.getvalue(), "application/zip", candles, len(instruments), empty, calculated, option_rows)

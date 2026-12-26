@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from breeze import BrokerError, Catalog, MASTER_FILES
 from history import export
+from nse_history import HistoricalCatalog
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -23,6 +24,7 @@ FILES = {
 
 def make_routes(catalog=None, *, hosted=False):
     catalog = catalog if catalog is not None else Catalog()
+    historical = HistoricalCatalog()
     download_slot = Lock()
 
     class Routes:
@@ -88,7 +90,8 @@ def make_routes(catalog=None, *, hosted=False):
                     self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             elif path == "/api/contracts":
                 try:
-                    self.json(HTTPStatus.OK, catalog.contracts())
+                    history_requested = parse_qs(url.query).get("history") == ["1"]
+                    self.json(HTTPStatus.OK, historical.get() if history_requested else catalog.contracts())
                 except BrokerError as error:
                     self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:
@@ -132,6 +135,8 @@ def make_routes(catalog=None, *, hosted=False):
                         ("X-Candle-Count", str(result.candles)),
                         ("X-Instrument-Count", str(result.instruments)),
                         ("X-Empty-Instrument-Count", str(result.empty)),
+                        ("X-Greeks-Row-Count", str(result.greeks_rows)),
+                        ("X-Option-Row-Count", str(result.option_rows)),
                     ]
                     if (hosted and result.content_type.startswith("text/csv") and len(content) >= 1024
                             and "gzip" in self.headers.get("Accept-Encoding", "")):
