@@ -102,6 +102,11 @@ button:disabled { opacity: .65; cursor: progress; }
   background: transparent; color: #244176; line-height: 1;
 }
 #selected-instruments button:hover:enabled { background: #e0e8f8; }
+.comparison { margin-top: 16px; }
+.comparison summary { cursor: pointer; font-weight: 650; padding: 10px 0; }
+#compare { display: grid; gap: 14px; padding: clamp(18px, 4vw, 35px); }
+#compare a { margin-top: 0; }
+#compare .download-actions { align-items: center; gap: 14px; }
 @media (max-width: 650px) {
   .panels { grid-template-columns: 1fr; }
   section + section { border-left: 0; border-top: 1px solid var(--border); }
@@ -112,4 +117,5 @@ button:disabled { opacity: .65; cursor: progress; }
 
 @media (max-width: 385px) {
   .instrument-row { grid-template-columns: minmax(0, 1fr) 76px; gap: 6px; }
+  #compare .pair { grid-template-columns: 1fr; }
 }

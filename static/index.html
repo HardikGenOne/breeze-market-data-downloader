@@ -170,6 +170,41 @@
         </div>
       </div>
     </form>
+    <details class="comparison">
+      <summary>Compare FYERS and Breeze</summary>
+      <form id="compare" method="post" action="/api/compare" autocomplete="off" aria-label="Compare FYERS and Breeze">
+        <p class="hint">Compare one NSE stock or NIFTY 50 over up to seven completed calendar days. Enter your Breeze credentials above.</p>
+        <div class="pair">
+          <label for="compare-symbol">NSE symbol
+            <input id="compare-symbol" name="symbol" maxlength="30" placeholder="SBIN or NIFTY 50" required>
+          </label>
+          <label for="compare-interval">Candle timeframe
+            <select id="compare-interval" name="interval">
+              <option value="1minute">1 minute</option>
+              <option value="5minute" selected>5 minutes</option>
+            </select>
+          </label>
+          <label for="compare-from">Start date
+            <input id="compare-from" type="date" name="fromDate" required>
+          </label>
+          <label for="compare-to">End date
+            <input id="compare-to" type="date" name="toDate" required>
+          </label>
+          <label for="fyers-app">FYERS App ID
+            <input id="fyers-app" name="fyersAppId" maxlength="128" spellcheck="false" required>
+          </label>
+          <label for="fyers-token">FYERS access token
+            <input id="fyers-token" name="fyersAccessToken" type="password" maxlength="4096" required>
+          </label>
+        </div>
+        <p class="hint"><a href="https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/" target="_blank" rel="noopener noreferrer">Get a FYERS access token ↗</a></p>
+        <div class="download-actions">
+          <button id="compare-run" type="submit">Compare candles</button>
+          <a id="compare-file" download="breeze-fyers-comparison.zip" hidden>Download comparison ZIP</a>
+        </div>
+        <p id="compare-status" class="hint" role="status" aria-live="polite"></p>
+      </form>
+    </details>
   </main>
 </body>
 </html>

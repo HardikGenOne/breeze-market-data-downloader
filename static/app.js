@@ -470,3 +470,57 @@ createBulkDownload({
   today: () => indiaDate(new Date()),
   notify: message,
 });
+
+const compare = $("compare");
+const compareFrom = $("compare-from");
+const compareTo = $("compare-to");
+const compareRun = $("compare-run");
+const compareFile = $("compare-file");
+const compareStatus = $("compare-status");
+const yesterday = indiaDate(new Date(Date.now() - 86400000));
+compareFrom.max = compareTo.max = yesterday;
+compareFrom.value = indiaDate(new Date(Date.now() - 7 * 86400000));
+compareTo.value = yesterday;
+
+compare.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (compareRun.disabled) return;
+  const breezeKey = $("appKey");
+  const breezeToken = $("loginToken");
+  if (!breezeKey.reportValidity() || !breezeToken.reportValidity()) return;
+  if (compareFile.hasAttribute("href")) URL.revokeObjectURL(compareFile.href);
+  compareFile.removeAttribute("href");
+  compareFile.hidden = true;
+  compareRun.disabled = true;
+  compareStatus.textContent = "Fetching and comparing both feeds…";
+  try {
+    const payload = {
+      ...Object.fromEntries(new FormData(compare)),
+      appKey: breezeKey.value,
+      loginToken: breezeToken.value,
+    };
+    const response = await fetch("/api/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw await responseError(response);
+    const summary = JSON.parse(response.headers.get("X-Comparison-Summary"));
+    const archive = await response.blob();
+    compareFile.href = URL.createObjectURL(archive);
+    compareFile.hidden = false;
+    compareStatus.textContent = summary.breeze_candles || summary.fyers_candles
+      ? [
+        `${numbers.format(summary.match)} exact matches`,
+        `${numbers.format(summary.different)} with differences`,
+        `${numbers.format(summary.incomplete)} incomplete`,
+        `${numbers.format(summary.breeze_only)} Breeze only`,
+        `${numbers.format(summary.fyers_only)} FYERS only`,
+      ].join(" · ")
+      : "Neither feed returned candles for this sample.";
+  } catch (error) {
+    compareStatus.textContent = error.message || "Comparison failed. Try again.";
+  } finally {
+    compareRun.disabled = false;
+  }
+});

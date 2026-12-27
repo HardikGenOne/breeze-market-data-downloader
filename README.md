@@ -20,6 +20,12 @@ Click **Start batches** and keep the tab open. Pause and resume on the same site
 
 The ZIP uses the same CSV columns and IST timestamps as a regular cash export, with one file per instrument and one header per file. The merger validates the instrument, timeframe, requested dates, and strict timestamp order across batches. Missing candles are left as gaps. If Breeze confirms no candles for an instrument, its CSV contains the header only. Choose a completed trading day as the end date to avoid partial candles for the current day.
 
+### Compare FYERS and Breeze
+
+Enter your Breeze credentials, then open **Compare FYERS and Breeze**. Enter a FYERS non-trading App ID and access token, an exact NSE stock symbol such as `SBIN` or `NIFTY 50`, and choose 1- or 5-minute candles. The sample can span up to seven calendar days ending before today in India. Obtain the access token using the [FYERS authentication guide](https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/).
+
+The comparison joins the two feeds by candle start in IST for the 09:15–15:30 session. The ZIP includes CSVs for each feed, a side-by-side CSV showing missing candles and differing fields, and a JSON summary. It compares exact numeric values and excludes volume from NIFTY 50 matching. The results show where the feeds disagree. They cannot identify candles absent from both feeds or establish which provider is correct.
+
 Choose **NIFTY futures** or **NIFTY options** from **Instrument type** to download a contract on NFO. Pick a listed expiry or enter an expiry date manually for historical contracts. For options, also choose CE (call) or PE (put) and enter or select a strike. Dates after a contract's expiry are skipped. A derivatives CSV includes the contract type and expiry, plus the strike and CE/PE for options. Use **Add** to combine multiple contracts or mix contracts and cash instruments in one ZIP. Available candles and intervals depend on Breeze's historical coverage.
 
 Select **Past 6 months** to browse expired NIFTY contracts. The options list separates weekly and monthly expiries. The dates and strike choices come from NSE's final F&O bhavcopy for each actual expiry day. An expiring NIFTY future in the same report identifies the monthly cycle. The catalog stores contract terms only, and requests recent missing reports as the six-month window rolls forward. A strike shown in the list can still have gaps in Breeze's intraday history.

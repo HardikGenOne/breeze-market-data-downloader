@@ -68,6 +68,10 @@
     {
       "source": "/api/bulk-plan",
       "destination": "/api/bulk-plan.py"
+    },
+    {
+      "source": "/api/compare",
+      "destination": "/api/compare.py"
     }
   ]
 }

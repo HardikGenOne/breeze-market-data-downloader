@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from breeze import BrokerError, Catalog, MASTER_FILES
 from bulk import assemble_plan
+from comparison import compare_candles
 from history import export
 from nse_history import HistoricalCatalog
 
@@ -105,7 +106,7 @@ def make_routes(catalog=None, *, hosted=False):
                 return
             path = urlsplit(self.path).path
             path = path.removesuffix(".py") if hosted else path
-            if path not in {"/api/download", "/api/bulk-plan"}:
+            if path not in {"/api/download", "/api/bulk-plan", "/api/compare"}:
                 self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
                 return
             try:
@@ -131,6 +132,13 @@ def make_routes(catalog=None, *, hosted=False):
                 self.json(HTTPStatus.CONFLICT, {"error": "A download is already running in this app."})
                 return
             try:
+                if path == "/api/compare":
+                    content, summary = compare_candles(payload, catalog)
+                    self.send(HTTPStatus.OK, "application/zip", content, (
+                        ("Content-Disposition", 'attachment; filename="breeze-fyers-comparison.zip"'),
+                        ("X-Comparison-Summary", json.dumps(summary)),
+                    ))
+                    return
                 result = export(payload, catalog, time_budget=240 if hosted else None)
             except ValueError as error:
                 self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
