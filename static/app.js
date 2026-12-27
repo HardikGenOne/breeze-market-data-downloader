@@ -488,6 +488,14 @@ compare.addEventListener("submit", async (event) => {
   const breezeKey = $("appKey");
   const breezeToken = $("loginToken");
   if (!breezeKey.reportValidity() || !breezeToken.reportValidity()) return;
+  const fyersApp = $("fyers-app");
+  const fyersToken = $("fyers-token");
+  if (!fyersApp.value.trim() || !fyersToken.value.trim()) {
+    $("fyers-credentials").open = true;
+    (!fyersApp.value.trim() ? fyersApp : fyersToken).focus();
+    compareStatus.textContent = "Enter the FYERS App ID and access token above.";
+    return;
+  }
   if (compareFile.hasAttribute("href")) URL.revokeObjectURL(compareFile.href);
   compareFile.removeAttribute("href");
   compareFile.hidden = true;
@@ -498,6 +506,8 @@ compare.addEventListener("submit", async (event) => {
       ...Object.fromEntries(new FormData(compare)),
       appKey: breezeKey.value,
       loginToken: breezeToken.value,
+      fyersAppId: fyersApp.value,
+      fyersAccessToken: fyersToken.value,
     };
     const response = await fetch("/api/compare", {
       method: "POST",

@@ -12,7 +12,7 @@ CALLS_PER_BATCH = 24
 CANDLES_PER_BATCH = 25_000
 
 
-def exact_instruments(payload, catalog):
+def exact_instruments(payload, catalog, *, exchanges=MASTER_FILES, code_label="Breeze"):
     items = payload.get("instruments")
     if not isinstance(items, list) or not items or not all(isinstance(item, dict) for item in items):
         raise ValueError("Enter at least one stock or index for bulk download.")
@@ -33,9 +33,12 @@ def exact_instruments(payload, catalog):
     for item in items:
         exchange = field(item, "exchange")
         label = field(item, "instrument")
-        if item.get("product", "cash") != "cash" or exchange not in MASTER_FILES:
-            raise ValueError("Bulk downloads support NSE and BSE stocks and spot indices.")
+        if item.get("product", "cash") != "cash" or exchange not in exchanges:
+            supported = "NSE stocks" if code_label == "FYERS" else "NSE and BSE stocks and spot indices"
+            raise ValueError(f"{code_label} bulk downloads support {supported}.")
         value = " ".join(label.upper().split())
+        if code_label == "FYERS":
+            value = value.removeprefix("NSE:")
         match = candidates.get((exchange, ALIASES.get(value.replace(" ", ""), value)))
         if match and len(match[1]) == 1:
             instrument, = match[1]
@@ -46,7 +49,7 @@ def exact_instruments(payload, catalog):
             missing.append(f"{exchange} {label}")
     if ambiguous:
         examples = ", ".join(ambiguous[:8])
-        raise ValueError(f"Use exact Breeze codes for {len(ambiguous)} ambiguous entries: {examples}.")
+        raise ValueError(f"Use exact {code_label} codes for {len(ambiguous)} ambiguous entries: {examples}.")
     if missing:
         examples = ", ".join(missing[:8])
         raise ValueError(f"Correct {len(missing)} unrecognized entries before starting: {examples}.")

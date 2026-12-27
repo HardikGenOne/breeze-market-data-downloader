@@ -1,5 +1,6 @@
 """Read-only FYERS History API client."""
 
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -11,6 +12,7 @@ from history import IST
 
 
 HISTORY_URL = "https://api-t1.fyers.in/data/history"
+RESOLUTIONS = {"1minute": "1", "5minute": "5", "30minute": "30", "1day": "D"}
 AUTH_ERRORS = {
     "-8": "FYERS says your access token expired (-8). Generate a fresh token.",
     "-15": "FYERS rejected the access token (-15). Paste the access_token from the token exchange.",
@@ -18,6 +20,21 @@ AUTH_ERRORS = {
     "-17": "FYERS says the access token is invalid or expired (-17). Sign in again and generate a new token.",
     "-352": "FYERS rejected the App ID (-352). Copy the full App ID from your FYERS non-trading app.",
 }
+
+
+def credential(payload, name, label, limit):
+    value = payload.get(name)
+    if not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value.strip()) or len(value.strip()) > limit:
+        raise ValueError(f"Enter a valid {label}.")
+    return value.strip()
+
+
+def fyers_credentials(payload):
+    app_id = credential(payload, "fyersAppId", "FYERS App ID", 128)
+    token = credential(payload, "fyersAccessToken", "FYERS access token", 4096)
+    if ":" in app_id or ":" in token:
+        raise ValueError("Enter the FYERS App ID and access token in their separate fields.")
+    return app_id, token
 
 
 def historical_candles(session, app_id, token, symbol, resolution, start, end):

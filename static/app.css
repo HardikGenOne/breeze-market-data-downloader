@@ -104,6 +104,9 @@ button:disabled { opacity: .65; cursor: progress; }
 #selected-instruments button:hover:enabled { background: #e0e8f8; }
 .comparison { margin-top: 16px; }
 .comparison summary { cursor: pointer; font-weight: 650; padding: 10px 0; }
+#fyers-credentials { border-top: 1px solid var(--border); margin-top: 18px; }
+#fyers-credentials summary { cursor: pointer; font-weight: 650; padding: 12px 0; }
+#fyers-credentials label + label { margin-top: 12px; }
 #compare { display: grid; gap: 14px; padding: clamp(18px, 4vw, 35px); }
 #compare a { margin-top: 0; }
 #compare .download-actions { align-items: center; gap: 14px; }

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from breeze import BrokerError, Catalog, MASTER_FILES
 from bulk import assemble_plan
 from comparison import compare_candles
+from fyers_bulk import FyersStockCatalog, assemble_fyers_plan, export_fyers_batch
 from history import export
 from nse_history import HistoricalCatalog
 
@@ -29,6 +30,7 @@ FILES = {
 def make_routes(catalog=None, *, hosted=False):
     catalog = catalog if catalog is not None else Catalog()
     historical = HistoricalCatalog()
+    fyers_stocks = FyersStockCatalog()
     download_slot = Lock()
 
     class Routes:
@@ -122,7 +124,9 @@ def make_routes(catalog=None, *, hosted=False):
                 return
             if path == "/api/bulk-plan":
                 try:
-                    self.json(HTTPStatus.OK, assemble_plan(payload, catalog))
+                    plan = (assemble_fyers_plan(payload, fyers_stocks) if payload.get("provider") == "fyers"
+                            else assemble_plan(payload, catalog))
+                    self.json(HTTPStatus.OK, plan)
                 except ValueError as error:
                     self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                 except BrokerError as error:
@@ -139,7 +143,10 @@ def make_routes(catalog=None, *, hosted=False):
                         ("X-Comparison-Summary", json.dumps(summary)),
                     ))
                     return
-                result = export(payload, catalog, time_budget=240 if hosted else None)
+                if payload.get("bulk") is True and payload.get("provider") == "fyers":
+                    result = export_fyers_batch(payload)
+                else:
+                    result = export(payload, catalog, time_budget=240 if hosted else None)
             except ValueError as error:
                 self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
             except BrokerError as error:

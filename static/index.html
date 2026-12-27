@@ -142,12 +142,22 @@
           </label>
           <p class="hint">Use the API session token from your Breeze login redirect. The app does not save your credentials.</p>
           <a href="https://api.icicidirect.com/" target="_blank" rel="noopener noreferrer">Open ICICI Breeze ↗</a>
+          <details id="fyers-credentials">
+            <summary>FYERS credentials</summary>
+            <label for="fyers-app">FYERS App ID
+              <input id="fyers-app" maxlength="128" spellcheck="false">
+            </label>
+            <label for="fyers-token">FYERS access token
+              <input id="fyers-token" type="password" maxlength="4096">
+            </label>
+            <a href="https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/" target="_blank" rel="noopener noreferrer">Get a FYERS access token ↗</a>
+          </details>
         </section>
       </div>
 
       <section id="bulk-panel" aria-labelledby="bulk-heading" hidden>
         <h2 id="bulk-heading">Bulk download</h2>
-        <p class="hint">Keep this tab open while fetching. Completed batches are saved in this browser so you can pause or resume with a fresh Breeze token.</p>
+        <p class="hint">Keep this tab open while fetching. Completed batches are saved in this browser so you can pause and resume.</p>
         <p id="bulk-summary" class="hint"></p>
         <progress id="bulk-progress" aria-label="Completed bulk download batches" hidden></progress>
         <p id="bulk-status" class="hint" role="status" aria-live="polite"></p>
@@ -165,6 +175,12 @@
       <div class="form-footer">
         <p id="status" role="status" aria-live="polite">CSV includes open interest when Breeze supplies it.</p>
         <div class="download-actions">
+          <label for="bulk-provider">Bulk data source
+            <select id="bulk-provider">
+              <option value="breeze">ICICI Breeze</option>
+              <option value="fyers">FYERS</option>
+            </select>
+          </label>
           <button id="bulk-open" class="secondary" type="button">Bulk download</button>
           <button id="download" type="submit">Download CSV</button>
         </div>
@@ -173,7 +189,7 @@
     <details class="comparison">
       <summary>Compare FYERS and Breeze</summary>
       <form id="compare" method="post" action="/api/compare" autocomplete="off" aria-label="Compare FYERS and Breeze">
-        <p class="hint">Compare one NSE stock or NIFTY 50 over up to seven completed calendar days. Enter your Breeze credentials above.</p>
+        <p class="hint">Compare one NSE stock or NIFTY 50 over up to seven completed calendar days. Enter both sets of credentials above.</p>
         <div class="pair">
           <label for="compare-symbol">NSE symbol
             <input id="compare-symbol" name="symbol" maxlength="30" placeholder="SBIN or NIFTY 50" required>
@@ -190,14 +206,7 @@
           <label for="compare-to">End date
             <input id="compare-to" type="date" name="toDate" required>
           </label>
-          <label for="fyers-app">FYERS App ID
-            <input id="fyers-app" name="fyersAppId" maxlength="128" spellcheck="false" required>
-          </label>
-          <label for="fyers-token">FYERS access token
-            <input id="fyers-token" name="fyersAccessToken" type="password" maxlength="4096" required>
-          </label>
         </div>
-        <p class="hint"><a href="https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/" target="_blank" rel="noopener noreferrer">Get a FYERS access token ↗</a></p>
         <div class="download-actions">
           <button id="compare-run" type="submit">Compare candles</button>
           <a id="compare-file" download="breeze-fyers-comparison.zip" hidden>Download comparison ZIP</a>

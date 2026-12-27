@@ -3,7 +3,6 @@
 import csv
 import io
 import json
-import re
 from datetime import datetime
 from decimal import Decimal
 from time import monotonic
@@ -12,20 +11,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import requests
 
 from breeze import BrokerError, CODE_PATTERN, open_session
-from fyers import historical_candles
+from fyers import RESOLUTIONS, credential, fyers_credentials, historical_candles
 from history import IST, MarketInstrument, collect_bars, selection_period, windows
 
 
 FIELDS = ("open", "high", "low", "close", "volume")
-RESOLUTIONS = {"1minute": "1", "5minute": "5"}
 STATUS = ("match", "different", "incomplete", "breeze_only", "fyers_only")
-
-
-def credential(payload, name, label, limit):
-    value = payload.get(name)
-    if not isinstance(value, str) or not re.fullmatch(r"[!-~]+", value.strip()) or len(value.strip()) > limit:
-        raise ValueError(f"Enter a valid {label}.")
-    return value.strip()
 
 
 def instruments(payload, catalog):
@@ -109,16 +100,13 @@ def compare_candles(payload, catalog):
     interval, first, last, opening, closing, now = selection_period({
         **payload, "fromTime": "09:15", "toTime": "15:30",
     })
-    if interval not in RESOLUTIONS:
+    if interval not in {"1minute", "5minute"}:
         raise ValueError("Choose 1-minute or 5-minute comparison candles.")
     if last >= now.date() or (last - first).days >= 7:
         raise ValueError("Choose up to 7 calendar days ending before today in India.")
     app_key = credential(payload, "appKey", "Breeze app key", 512)
     login_token = credential(payload, "loginToken", "Breeze session token", 512)
-    fyers_app = credential(payload, "fyersAppId", "FYERS App ID", 128)
-    fyers_token = credential(payload, "fyersAccessToken", "FYERS access token", 4096)
-    if ":" in fyers_app or ":" in fyers_token:
-        raise ValueError("Enter the FYERS App ID and access token in their separate fields.")
+    fyers_app, fyers_token = fyers_credentials(payload)
     instrument, fyers_symbol, index = instruments(payload, catalog)
     with requests.Session() as session:
         rows = historical_candles(

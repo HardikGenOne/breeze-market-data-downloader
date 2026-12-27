@@ -1,12 +1,13 @@
 "use strict";
 
 const BULK_COLUMNS = "timestamp_ist,exchange,breeze_code,timeframe,open,high,low,close,volume,open_interest";
+const FYERS_BULK_COLUMNS = BULK_COLUMNS.replace("breeze_code", "fyers_symbol");
 const BULK_DAY_BUDGET = 5000;
 const BULK_LOCK = "breeze-bulk-export";
 
-function openBulkDatabase() {
+function openBulkDatabase(provider = "breeze") {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("breeze-bulk-downloads", 1);
+    const request = indexedDB.open(`${provider}-bulk-downloads`, 1);
     request.onupgradeneeded = () => {
       const database = request.result;
       database.createObjectStore("state");
@@ -34,7 +35,8 @@ function bulkTask(plan, index) {
       const start = index * span.group;
       const instruments = plan.instruments.slice(start, start + span.group);
       const { fromDate, toDate, fromTime, toTime } = span;
-      return { span: { fromDate, toDate, fromTime, toTime }, instruments, calls: span.calls * instruments.length + 1 };
+      const signIn = plan.provider === "fyers" ? 0 : 1;
+      return { span: { fromDate, toDate, fromTime, toTime }, instruments, calls: span.calls * instruments.length + signIn };
     }
     index -= span.batches;
   }
@@ -46,11 +48,13 @@ async function responseError(response) {
   return new Error(result.error || `Request failed (HTTP ${response.status}).`);
 }
 
-function parseBulkCsv(bytes, entry, span, interval, batch) {
+function parseBulkCsv(bytes, entry, span, interval, batch, provider) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const headerEnd = text.indexOf("\n");
-  if (headerEnd === -1 || text.slice(0, headerEnd).trimEnd() !== BULK_COLUMNS) {
-    throw new Error("Breeze batch returned an unexpected CSV format.");
+  const expectedColumns = provider === "fyers" ? FYERS_BULK_COLUMNS : BULK_COLUMNS;
+  const expectedSymbol = provider === "fyers" ? `${entry.exchange}:${entry.instrument}` : entry.instrument;
+  if (headerEnd === -1 || text.slice(0, headerEnd).trimEnd() !== expectedColumns) {
+    throw new Error("The batch returned an unexpected CSV format.");
   }
   let first = "";
   let last = "";
@@ -61,7 +65,7 @@ function parseBulkCsv(bytes, entry, span, interval, batch) {
     const [timestamp, exchange, instrument, timeframe] = fields;
     const day = timestamp.slice(0, 10);
     const clock = timestamp.slice(11, 19);
-    if (fields.length !== 10 || exchange !== entry.exchange || instrument !== entry.instrument
+    if (fields.length !== 10 || exchange !== entry.exchange || instrument !== expectedSymbol
         || timeframe !== interval || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+05:30$/.test(timestamp)
         || day < span.fromDate || day > span.toDate
         || (interval !== "1day" && (clock < span.fromTime || clock >= span.toTime))
@@ -90,7 +94,7 @@ async function readBulkBatch(response, task, plan, index) {
     if (!(file instanceof Uint8Array)) {
       throw new Error(`The batch is missing ${entry.exchange} ${entry.instrument}.`);
     }
-    return parseBulkCsv(file, entry, task.span, plan.interval, index);
+    return parseBulkCsv(file, entry, task.span, plan.interval, index, plan.provider);
   });
   const count = parts.reduce((sum, part) => sum + part.count, 0);
   if (Object.keys(files).length !== parts.length || String(count) !== response.headers.get("X-Candle-Count")) {
@@ -108,19 +112,25 @@ function createBulkDownload({ draft, today, notify }) {
   const save = document.getElementById("bulk-save");
   const clear = document.getElementById("bulk-clear");
   const scope = document.getElementById("bulk-scope");
+  const provider = document.getElementById("bulk-provider");
   const open = document.getElementById("bulk-open");
   const fileLink = document.getElementById("bulk-file");
   const display = new Intl.NumberFormat("en-IN");
-  let databasePromise;
+  const databases = new Map();
+  let loadVersion = 0;
   let job = null;
   let working = false;
   let stopRequested = false;
   let canPause = false;
   let wakePause;
-  const database = () => databasePromise ??= openBulkDatabase();
+  const database = (source = provider.value) => {
+    if (!databases.has(source)) databases.set(source, openBulkDatabase(source));
+    return databases.get(source);
+  };
+  const brokerName = () => provider.value === "fyers" ? "FYERS" : "Breeze";
 
-  async function readState(key) {
-    return bulkTransaction(await database(), ["state"], "readonly", (tx) => tx.objectStore("state").get(key));
+  async function readState(key, source) {
+    return bulkTransaction(await database(source), ["state"], "readonly", (tx) => tx.objectStore("state").get(key));
   }
 
   function discardPreparedFile() {
@@ -130,7 +140,7 @@ function createBulkDownload({ draft, today, notify }) {
   }
 
   function redraw(note = "") {
-    open.disabled = working;
+    provider.disabled = open.disabled = working;
     panel.hidden = !job && !working && !note;
     start.disabled = working || !job || job.next >= job.plan.batches;
     pause.disabled = !canPause || stopRequested || !job;
@@ -144,7 +154,7 @@ function createBulkDownload({ draft, today, notify }) {
       const { plan } = job;
       summary.textContent = [
         `${display.format(plan.instruments.length)} ${plan.instruments.length === 1 ? "instrument" : "instruments"} · ${plan.interval} · ${plan.fromDate} to ${plan.toDate}.`,
-        `About ${display.format(plan.calls)} Breeze calls including sign-ins.`,
+        `About ${display.format(plan.calls)} ${brokerName()} calls${plan.provider === "fyers" ? "" : " including sign-ins"}.`,
         plan.calls > BULK_DAY_BUDGET ? "Expect to resume on later days." : "",
       ].join(" ").trim();
       progress.hidden = false;
@@ -201,16 +211,17 @@ function createBulkDownload({ draft, today, notify }) {
     }
     const payload = draft();
     if (!payload.instruments.length) throw new Error("Paste the stock or index list first.");
-    redraw("Checking instruments and estimating Breeze requests…");
+    redraw(`Checking instruments and estimating ${brokerName()} requests…`);
     const response = await fetch("/api/bulk-plan", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, provider: provider.value }),
     });
     if (!response.ok) throw await responseError(response);
     const plan = await response.json();
     job = { plan, next: 0, tails: {} };
     await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(job, "job"));
     scopeOptions();
-    return "Enter your Breeze credentials, then start the batches.";
+    return `Enter your ${brokerName()} credentials, then start the batches.`;
   }));
 
   pause.addEventListener("click", () => {
@@ -222,9 +233,19 @@ function createBulkDownload({ draft, today, notify }) {
   start.addEventListener("click", () => exclusive(async () => {
     job = await readState("job");
     if (!job) return "Prepare a bulk job first.";
-    const appKey = document.getElementById("appKey").value.trim();
-    const loginToken = document.getElementById("loginToken").value.trim();
-    if (!appKey || !loginToken) return "Enter your Breeze app key and API session token to continue.";
+    const source = job.plan.provider ?? "breeze";
+    const isFyers = source === "fyers";
+    const credentials = isFyers ? {
+      fyersAppId: document.getElementById("fyers-app").value.trim(),
+      fyersAccessToken: document.getElementById("fyers-token").value.trim(),
+    } : {
+      appKey: document.getElementById("appKey").value.trim(),
+      loginToken: document.getElementById("loginToken").value.trim(),
+    };
+    if (Object.values(credentials).some((value) => !value)) {
+      if (isFyers) document.getElementById("fyers-credentials").open = true;
+      return `Enter your ${brokerName()} credentials to continue.`;
+    }
     discardPreparedFile();
     let quota = await readState("quota");
     while (job.next < job.plan.batches && !stopRequested) {
@@ -232,7 +253,7 @@ function createBulkDownload({ draft, today, notify }) {
       if (quota?.day !== day) quota = { day, calls: 0, next: quota?.next ?? 0 };
       const task = bulkTask(job.plan, job.next);
       if (quota.calls + task.calls > BULK_DAY_BUDGET) {
-        return "Paused at this browser’s daily Breeze budget. Resume on a later day with a fresh session token.";
+        return `Paused at this browser’s daily ${brokerName()} budget. Resume on a later day with a fresh token.`;
       }
       if (quota.next > Date.now()) {
         await new Promise((resolve) => {
@@ -247,13 +268,14 @@ function createBulkDownload({ draft, today, notify }) {
         if (stopRequested) break;
       }
       redraw(`Fetching batch ${display.format(job.next + 1)}…`);
-      quota = { day, calls: quota.calls + task.calls, next: Date.now() + 750 * task.calls };
+      const callSpacing = isFyers ? 1350 : 750;
+      quota = { day, calls: quota.calls + task.calls, next: Date.now() + callSpacing * task.calls };
       await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(quota, "quota"));
       const response = await fetch("/api/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...task.span, instruments: task.instruments, interval: job.plan.interval,
-          bulk: true, appKey, loginToken }),
+          bulk: true, provider: source, ...credentials }),
       });
       const parts = await readBulkBatch(response, task, job.plan, job.next);
       const tails = { ...job.tails };
@@ -293,18 +315,21 @@ function createBulkDownload({ draft, today, notify }) {
     const chunks = [];
     let bytes = 0;
     let files = 0;
+    let empty = 0;
     const archive = new fflate.Zip((error, chunk) => {
       if (error) throw error;
       bytes += chunk.length;
       if (bytes > 1_000_000_000) throw new Error("ZIP is too large for the browser. Choose a smaller instrument group.");
       chunks.push(chunk);
     });
-    const header = new TextEncoder().encode(BULK_COLUMNS + "\r\n");
+    const columns = plan.provider === "fyers" ? FYERS_BULK_COLUMNS : BULK_COLUMNS;
+    const header = new TextEncoder().encode(columns + "\r\n");
     for (const entry of selection) {
       const key = `${entry.exchange}_${entry.instrument}`;
       const records = await bulkTransaction(await database(), ["parts"], "readonly",
         (tx) => tx.objectStore("parts").index("instrument").getAll(key));
       if (!records.length) continue;
+      if (!records.some((record) => record.count)) empty += 1;
       const file = new fflate.ZipDeflate(`${key}_${plan.interval}_${plan.fromDate}_${plan.toDate}.csv`, { level: 3 });
       archive.add(file);
       file.push(header);
@@ -322,10 +347,11 @@ function createBulkDownload({ draft, today, notify }) {
     if (!files) return "No saved files in that instrument group.";
     const partial = job.next < plan.batches ? "_partial" : "";
     const group = offset === null ? "" : `_instruments_${offset + 1}-${offset + selection.length}`;
-    fileLink.download = `breeze_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
+    fileLink.download = `${plan.provider ?? "breeze"}_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
     fileLink.href = URL.createObjectURL(new Blob(chunks, { type: "application/zip" }));
     fileLink.hidden = false;
-    return `ZIP ready with ${display.format(files)} CSV ${files === 1 ? "file" : "files"}.`;
+    const emptyNote = empty ? ` ${display.format(empty)} contain only the CSV header.` : "";
+    return `ZIP ready with ${display.format(files)} CSV ${files === 1 ? "file" : "files"}.${emptyNote}`;
   }));
 
   clear.addEventListener("click", () => exclusive(async () => {
@@ -339,12 +365,29 @@ function createBulkDownload({ draft, today, notify }) {
     return "Saved batches cleared. You can prepare a new job.";
   }));
 
-  if ("indexedDB" in window) {
-    readState("job").then((stored) => {
-      if (working || !stored) return;
+  async function loadSavedJob() {
+    if (!("indexedDB" in window)) return;
+    const version = ++loadVersion;
+    const source = provider.value;
+    try {
+      const stored = await readState("job", source);
+      if (working || version !== loadVersion || !stored) return;
       job = stored;
       scopeOptions();
       redraw("A saved bulk job is available.");
-    }).catch(() => { notify("Bulk downloads need browser storage.", "error"); });
+    } catch {
+      notify("Bulk downloads need browser storage.", "error");
+    }
   }
+
+  provider.addEventListener("change", () => {
+    if (working) return;
+    job = null;
+    discardPreparedFile();
+    if (provider.value === "fyers") document.getElementById("fyers-credentials").open = true;
+    scopeOptions();
+    redraw();
+    loadSavedJob();
+  });
+  loadSavedJob();
 }

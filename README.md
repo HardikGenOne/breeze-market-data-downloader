@@ -20,9 +20,17 @@ Click **Start batches** and keep the tab open. Pause and resume on the same site
 
 The ZIP uses the same CSV columns and IST timestamps as a regular cash export, with one file per instrument and one header per file. The merger validates the instrument, timeframe, requested dates, and strict timestamp order across batches. Missing candles are left as gaps. If Breeze confirms no candles for an instrument, its CSV contains the header only. Choose a completed trading day as the end date to avoid partial candles for the current day.
 
+### FYERS bulk stock downloads
+
+Paste NSE stock names or symbols, choose the timeframe and dates, and select **FYERS** under **Bulk data source** before clicking **Bulk download**. Enter your FYERS App ID and access token in **FYERS credentials**. The FYERS planner checks the stock list against the FYERS NSE symbol master and supports 1-, 5-, and 30-minute and daily candles. Choose an end date before today in India. Each job can cover up to 366 calendar days, subject to your FYERS plan's historical coverage.
+
+One year of 5-minute candles for 500 stocks uses about 2,000 History API calls. The downloader paces requests below the Standard plan's 50-per-minute data limit. [FYERS rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
+
+Keep this tab open while running. If you pause or close the tab, reopen the same site in the same browser profile, select **FYERS**, and click **Resume batches**. FYERS and Breeze keep separate saved jobs. When complete, choose **All instruments**, click **Prepare bulk ZIP**, then **Download ZIP file**. Each stock has one chronological IST CSV with a `fyers_symbol` column. Use **Prepare partial ZIP** to export the saved portion while paused.
+
 ### Compare FYERS and Breeze
 
-Enter your Breeze credentials, then open **Compare FYERS and Breeze**. Enter a FYERS non-trading App ID and access token, an exact NSE stock symbol such as `SBIN` or `NIFTY 50`, and choose 1- or 5-minute candles. The sample can span up to seven calendar days ending before today in India. Obtain the access token using the [FYERS authentication guide](https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/).
+Enter your Breeze and FYERS credentials, then open **Compare FYERS and Breeze**. Enter an exact NSE stock symbol such as `SBIN` or `NIFTY 50` and choose 1- or 5-minute candles. The sample can span up to seven calendar days ending before today in India. Obtain the access token using the [FYERS authentication guide](https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/).
 
 The comparison joins the two feeds by candle start in IST for the 09:15–15:30 session. The ZIP includes CSVs for each feed, a side-by-side CSV showing missing candles and differing fields, and a JSON summary. It compares exact numeric values and excludes volume from NIFTY 50 matching. The results show where the feeds disagree. They cannot identify candles absent from both feeds or establish which provider is correct.
 
