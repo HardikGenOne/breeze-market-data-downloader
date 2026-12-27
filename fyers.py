@@ -11,6 +11,13 @@ from history import IST
 
 
 HISTORY_URL = "https://api-t1.fyers.in/data/history"
+AUTH_ERRORS = {
+    "-8": "FYERS says your access token expired (-8). Generate a fresh token.",
+    "-15": "FYERS rejected the access token (-15). Paste the access_token from the token exchange.",
+    "-16": "FYERS could not authenticate the token (-16). Use the full App ID from the app that generated it.",
+    "-17": "FYERS says the access token is invalid or expired (-17). Sign in again and generate a new token.",
+    "-352": "FYERS rejected the App ID (-352). Copy the full App ID from your FYERS non-trading app.",
+}
 
 
 def historical_candles(session, app_id, token, symbol, resolution, start, end):
@@ -30,21 +37,28 @@ def historical_candles(session, app_id, token, symbol, resolution, start, end):
         raise BrokerError("FYERS timed out. Try the comparison again.") from None
     except requests.RequestException:
         raise BrokerError("Could not connect to FYERS over HTTPS.") from None
-    if response.status_code in (401, 403):
-        raise BrokerError("FYERS denied access. Check your App ID and use a fresh access token.")
-    if response.status_code == 429:
-        raise BrokerError("FYERS rate limit reached. Wait before retrying.")
-    if response.status_code != 200:
-        raise BrokerError(f"FYERS returned HTTP status {response.status_code}.")
+    status = response.status_code
     try:
         result = response.json(parse_float=Decimal)
+    except ValueError:
+        result = None
+    code = str(result.get("code")) if isinstance(result, dict) else ""
+    if status == 429 or code in {"-360", "-429"}:
+        raise BrokerError("FYERS rate limit reached. Wait before retrying.")
+    if code in AUTH_ERRORS:
+        raise BrokerError(AUTH_ERRORS[code])
+    if status == 401:
+        raise BrokerError("FYERS returned HTTP 401. Check the full App ID and generate a fresh access token.")
+    if status == 403:
+        raise BrokerError("FYERS returned HTTP 403. Verify that Historical data is granted for this app.")
+    if status != 200:
+        raise BrokerError(f"FYERS returned HTTP status {status}.")
+    try:
         if not isinstance(result, dict):
             raise ValueError
         if result.get("s") == "no_data":
             return []
         if result.get("s") != "ok":
-            if result.get("code") in (-8, -15, -16, -17):
-                raise BrokerError("FYERS denied access. Check your App ID and use a fresh access token.")
             raise BrokerError("FYERS rejected the request. Check access to historical data and the instrument.")
         rows = []
         for stamp, *values in result["candles"]:
