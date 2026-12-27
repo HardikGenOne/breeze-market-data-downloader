@@ -1,7 +1,7 @@
 "use strict";
 
 const BULK_COLUMNS = "timestamp_ist,exchange,breeze_code,timeframe,open,high,low,close,volume,open_interest";
-const BULK_DAY_BUDGET = 4800;
+const BULK_DAY_BUDGET = 5000;
 const BULK_LOCK = "breeze-bulk-export";
 
 function openBulkDatabase() {
