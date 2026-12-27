@@ -4,7 +4,7 @@ import csv
 import io
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from math import ceil
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -13,15 +13,20 @@ import requests
 
 from breeze import BrokerError, Instrument
 from bulk import exact_instruments
-from fyers import RESOLUTIONS, fyers_credentials, historical_candles
+from fyers import RESOLUTIONS, FyersRateLimited, fyers_credentials, historical_candles
 from history import Download, FIELDS, IST, selection_period
 
 
 MASTER_URL = "https://public.fyers.in/sym_details/NSE_CM.csv"
 STOCK_CODE = re.compile(r"[A-Z0-9][A-Z0-9.&_-]{0,29}-(?:EQ|BE|BZ|SM|ST)")
 MAX_SPAN_DAYS = 100
+FYERS_PROVIDERS = {"fyers", "fyers-prime"}
 GROUP_SIZE = {"1minute": 2, "5minute": 4, "30minute": 4, "1day": 4}
 CSV_COLUMNS = ("timestamp_ist", "exchange", "fyers_symbol", "timeframe", *FIELDS)
+
+
+def group_size(provider, interval):
+    return 4 if provider == "fyers-prime" else GROUP_SIZE[interval]
 
 
 class FyersStockCatalog:
@@ -57,10 +62,15 @@ def fyers_period(payload):
 
 def assemble_fyers_plan(payload, catalog):
     interval, first, last, opening, closing = fyers_period(payload)
-    if (last - first).days >= 366:
+    provider = "fyers-prime" if payload.get("provider") == "fyers-prime" else "fyers"
+    if provider == "fyers-prime":
+        earliest = date(1998, 1, 1) if interval == "1day" else date(2017, 12, 4)
+        if first < earliest:
+            raise ValueError(f"Choose a FYERS Prime start date of {earliest.isoformat()} or later for this timeframe.")
+    elif (last - first).days >= 366:
         raise ValueError("Choose up to 366 calendar days per FYERS bulk job.")
     selected = exact_instruments(payload, catalog, exchanges={"NSE"}, code_label="FYERS")
-    group = GROUP_SIZE[interval]
+    group = group_size(provider, interval)
     batches = ceil(len(selected) / group)
     spans = []
     start = first
@@ -73,7 +83,7 @@ def assemble_fyers_plan(payload, catalog):
         })
         start = end + timedelta(days=1)
     return {
-        "provider": "fyers", "instruments": selected, "spans": spans,
+        "provider": provider, "instruments": selected, "spans": spans,
         "batches": len(spans) * batches, "calls": len(spans) * len(selected),
         "interval": interval, "fromDate": first.isoformat(), "toDate": last.isoformat(),
     }
@@ -84,7 +94,7 @@ def export_fyers_batch(payload):
     if (last - first).days >= MAX_SPAN_DAYS:
         raise ValueError("Choose up to 100 calendar days per FYERS batch.")
     entries = payload.get("instruments")
-    if not isinstance(entries, list) or not 1 <= len(entries) <= GROUP_SIZE[interval]:
+    if not isinstance(entries, list) or not 1 <= len(entries) <= group_size(payload.get("provider"), interval):
         raise ValueError("Use a batch from the FYERS bulk planner.")
     codes = []
     for item in entries:
@@ -114,6 +124,8 @@ def export_fyers_batch(payload):
                 if stamp in bars:
                     raise BrokerError("FYERS returned duplicate candle timestamps.")
                 bars[stamp] = values
+        except FyersRateLimited:
+            raise
         except BrokerError as error:
             raise BrokerError(f"{symbol}: {error}") from None
         output = io.StringIO(newline="")

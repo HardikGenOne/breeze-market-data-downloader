@@ -22,11 +22,19 @@ The ZIP uses the same CSV columns and IST timestamps as a regular cash export, w
 
 ### FYERS bulk stock downloads
 
-Paste NSE stock names or symbols, choose the timeframe and dates, and select **FYERS** under **Bulk data source** before clicking **Bulk download**. Enter your FYERS App ID and access token in **FYERS credentials**. The FYERS planner checks the stock list against the FYERS NSE symbol master and supports 1-, 5-, and 30-minute and daily candles. Choose an end date before today in India. Each job can cover up to 366 calendar days, subject to your FYERS plan's historical coverage.
+Paste NSE stock names or symbols, choose the timeframe and dates, and select **FYERS Standard** under **Bulk data source** before clicking **Bulk download**. Enter your FYERS App ID and access token in **FYERS credentials**. The FYERS planner checks the stock list against the FYERS NSE symbol master and supports 1-, 5-, and 30-minute and daily candles. Choose an end date before today in India. Each job can cover up to 366 calendar days, subject to your FYERS plan's historical coverage.
 
 One year of 5-minute candles for 500 stocks uses about 2,000 History API calls. The downloader paces requests below the Standard plan's 50-per-minute data limit. [FYERS rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
 
-Keep this tab open while running. If you pause or close the tab, reopen the same site in the same browser profile, select **FYERS**, and click **Resume batches**. FYERS and Breeze keep separate saved jobs. When complete, choose **All instruments**, click **Prepare bulk ZIP**, then **Download ZIP file**. Each stock has one chronological IST CSV with a `fyers_symbol` column. Use **Prepare partial ZIP** to export the saved portion while paused.
+Keep this tab open while running. If you pause or close the tab, reopen the same site in the same browser profile, select **FYERS Standard**, and click **Resume batches**. FYERS and Breeze keep separate saved jobs. When complete, choose **All instruments**, click **Prepare bulk ZIP**, then **Download ZIP file**. Each stock has one chronological IST CSV with a `fyers_symbol` column. Use **Prepare partial ZIP** to export the saved portion while paused.
+
+### FYERS Prime multi-year downloads
+
+Select **FYERS Prime** under **Bulk data source**, enter credentials from an active Prime account, and prepare the job. For example, choose **1 minute** with a start date of **2020-01-01** and an end date before today in India. The planner checks the NSE symbol list and divides the range into requests of up to 100 calendar days. The FYERS profile confirms Prime access each time you start or resume. [FYERS historical coverage and rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
+
+Prime can run up to six HTTP batches in parallel and paces dispatch at about 400 FYERS calls per minute when responses keep up. A rate-limit response pauses the job and records the cooldown. **Pause** stops scheduling fresh requests and lets in-flight batches finish. The downloader keeps compressed batches in a separate browser store. Resume in the same browser profile with a current token. Multi-year jobs need several gigabytes of available browser storage.
+
+For a large Prime job, select a group under **ZIP contents**, then choose **Prepare bulk ZIP** and **Download ZIP file**. Repeat for each group of up to 25 stocks. Every ZIP contains one chronological CSV per stock, including its full downloaded date range. A recent listing can have a shorter candle history, and a stock absent from the current FYERS master must be resolved before the job can start.
 
 ### Compare FYERS and Breeze
 

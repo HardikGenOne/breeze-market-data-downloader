@@ -12,6 +12,7 @@ from history import IST
 
 
 HISTORY_URL = "https://api-t1.fyers.in/data/history"
+PROFILE_URL = "https://api-t1.fyers.in/api/v3/profile"
 RESOLUTIONS = {"1minute": "1", "5minute": "5", "30minute": "30", "1day": "D"}
 AUTH_ERRORS = {
     "-8": "FYERS says your access token expired (-8). Generate a fresh token.",
@@ -20,6 +21,18 @@ AUTH_ERRORS = {
     "-17": "FYERS says the access token is invalid or expired (-17). Sign in again and generate a new token.",
     "-352": "FYERS rejected the App ID (-352). Copy the full App ID from your FYERS non-trading app.",
 }
+
+
+class FyersRateLimited(BrokerError):
+    def __init__(self, headers):
+        seconds = headers.get("Retry-After", "")
+        millis = headers.get("X-Retry-After-Ms", "")
+        self.retry_after = max(
+            60,
+            int(seconds) if re.fullmatch(r"[0-9]{1,8}", seconds) else 0,
+            (int(millis) + 999) // 1000 if re.fullmatch(r"[0-9]{1,11}", millis) else 0,
+        )
+        super().__init__("FYERS rate limit reached. Saved progress is available after the cooldown.")
 
 
 def credential(payload, name, label, limit):
@@ -37,17 +50,12 @@ def fyers_credentials(payload):
     return app_id, token
 
 
-def historical_candles(session, app_id, token, symbol, resolution, start, end):
+def fyers_get(session, url, app_id, token, *, params=None):
     try:
         response = session.get(
-            HISTORY_URL,
+            url,
             headers={"Authorization": f"{app_id}:{token}"},
-            params={
-                "symbol": symbol, "resolution": resolution, "date_format": 0,
-                "range_from": int(start.replace(tzinfo=IST).timestamp()),
-                "range_to": int(end.replace(tzinfo=IST).timestamp()) - 1,
-                "cont_flag": 0,
-            },
+            params=params,
             timeout=(8, 25), verify=certifi.where(), allow_redirects=False,
         )
     except requests.Timeout:
@@ -60,8 +68,8 @@ def historical_candles(session, app_id, token, symbol, resolution, start, end):
     except ValueError:
         result = None
     code = str(result.get("code")) if isinstance(result, dict) else ""
-    if status == 429 or code in {"-360", "-429"}:
-        raise BrokerError("FYERS rate limit reached. Wait before retrying.")
+    if status == 429 or code in {"429", "-360", "-429"}:
+        raise FyersRateLimited(response.headers)
     if code in AUTH_ERRORS:
         raise BrokerError(AUTH_ERRORS[code])
     if status == 401:
@@ -70,9 +78,30 @@ def historical_candles(session, app_id, token, symbol, resolution, start, end):
         raise BrokerError("FYERS returned HTTP 403. Verify that Historical data is granted for this app.")
     if status != 200:
         raise BrokerError(f"FYERS returned HTTP status {status}.")
+    if not isinstance(result, dict):
+        raise BrokerError("FYERS returned an unreadable response.")
+    return result
+
+
+def check_prime(payload):
+    app_id, token = fyers_credentials(payload)
+    with requests.Session() as session:
+        result = fyers_get(session, PROFILE_URL, app_id, token)
+    profile = result.get("data")
+    if result.get("s") != "ok" or not isinstance(profile, dict):
+        raise BrokerError("FYERS did not return the account’s Prime status.")
+    if profile.get("is_prime") is not True:
+        raise ValueError("FYERS did not confirm Prime for this account. Use a Prime account token or select FYERS Standard.")
+
+
+def historical_candles(session, app_id, token, symbol, resolution, start, end):
+    result = fyers_get(session, HISTORY_URL, app_id, token, params={
+        "symbol": symbol, "resolution": resolution, "date_format": 0,
+        "range_from": int(start.replace(tzinfo=IST).timestamp()),
+        "range_to": int(end.replace(tzinfo=IST).timestamp()) - 1,
+        "cont_flag": 0,
+    })
     try:
-        if not isinstance(result, dict):
-            raise ValueError
         if result.get("s") == "no_data":
             return []
         if result.get("s") != "ok":

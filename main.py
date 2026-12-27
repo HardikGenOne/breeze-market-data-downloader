@@ -6,13 +6,14 @@ import json
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from urllib.parse import parse_qs, urlsplit
 
 from breeze import BrokerError, Catalog, MASTER_FILES
 from bulk import assemble_plan
 from comparison import compare_candles
-from fyers_bulk import FyersStockCatalog, assemble_fyers_plan, export_fyers_batch
+from fyers import FyersRateLimited, check_prime
+from fyers_bulk import FYERS_PROVIDERS, FyersStockCatalog, assemble_fyers_plan, export_fyers_batch
 from history import export
 from nse_history import HistoricalCatalog
 
@@ -32,6 +33,7 @@ def make_routes(catalog=None, *, hosted=False):
     historical = HistoricalCatalog()
     fyers_stocks = FyersStockCatalog()
     download_slot = Lock()
+    prime_slots = BoundedSemaphore(6)
 
     class Routes:
         def setup(self):
@@ -122,9 +124,11 @@ def make_routes(catalog=None, *, hosted=False):
             except (ValueError, UnicodeError, TimeoutError):
                 self.json(HTTPStatus.BAD_REQUEST, {"error": "Invalid export request."})
                 return
+            provider = payload.get("provider")
+            is_fyers = isinstance(provider, str) and provider in FYERS_PROVIDERS
             if path == "/api/bulk-plan":
                 try:
-                    plan = (assemble_fyers_plan(payload, fyers_stocks) if payload.get("provider") == "fyers"
+                    plan = (assemble_fyers_plan(payload, fyers_stocks) if is_fyers
                             else assemble_plan(payload, catalog))
                     self.json(HTTPStatus.OK, plan)
                 except ValueError as error:
@@ -132,7 +136,9 @@ def make_routes(catalog=None, *, hosted=False):
                 except BrokerError as error:
                     self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 return
-            if not download_slot.acquire(blocking=False):
+            is_prime_bulk = provider == "fyers-prime" and payload.get("bulk") is True
+            slot = prime_slots if is_prime_bulk else download_slot
+            if not slot.acquire(blocking=False):
                 self.json(HTTPStatus.CONFLICT, {"error": "A download is already running in this app."})
                 return
             try:
@@ -143,12 +149,19 @@ def make_routes(catalog=None, *, hosted=False):
                         ("X-Comparison-Summary", json.dumps(summary)),
                     ))
                     return
-                if payload.get("bulk") is True and payload.get("provider") == "fyers":
+                if is_prime_bulk and payload.get("verifyPrime") is True:
+                    check_prime(payload)
+                    self.json(HTTPStatus.OK, {"prime": True})
+                    return
+                if payload.get("bulk") is True and is_fyers:
                     result = export_fyers_batch(payload)
                 else:
                     result = export(payload, catalog, time_budget=240 if hosted else None)
             except ValueError as error:
                 self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except FyersRateLimited as error:
+                self.send(HTTPStatus.TOO_MANY_REQUESTS, "application/json; charset=utf-8",
+                          json.dumps({"error": str(error)}).encode(), (("Retry-After", str(error.retry_after)),))
             except BrokerError as error:
                 self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:
@@ -177,7 +190,7 @@ def make_routes(catalog=None, *, hosted=False):
                     else:
                         self.send(HTTPStatus.OK, result.content_type, content, headers)
             finally:
-                download_slot.release()
+                slot.release()
 
     return Routes
 
