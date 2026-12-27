@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Breeze historical data</title>
   <link rel="stylesheet" href="/app.css">
+  <script src="/vendor/fflate.js" defer></script>
+  <script src="/bulk.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -29,7 +31,7 @@
           <div class="instrument-row" id="cash-fields">
             <div class="instrument-field">
               <label for="instrument">Stocks or indices
-                <textarea id="instrument" rows="2" maxlength="11000" spellcheck="false"
+                <textarea id="instrument" rows="2" maxlength="122000" spellcheck="false"
                           placeholder="SBIN, Reliance, NIFTY 50" aria-autocomplete="list"
                           aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
                           role="combobox"></textarea>
@@ -140,9 +142,29 @@
         </section>
       </div>
 
+      <section id="bulk-panel" aria-labelledby="bulk-heading" hidden>
+        <h2 id="bulk-heading">Bulk download</h2>
+        <p class="hint">Keep this tab open while fetching. Completed batches are saved in this browser so you can pause or resume with a fresh Breeze token.</p>
+        <p id="bulk-summary" class="hint"></p>
+        <progress id="bulk-progress" aria-label="Completed bulk download batches" hidden></progress>
+        <p id="bulk-status" class="hint" role="status" aria-live="polite"></p>
+        <div class="bulk-actions">
+          <button type="button" id="bulk-start">Start batches</button>
+          <button type="button" id="bulk-pause" class="secondary">Pause</button>
+          <label for="bulk-scope" hidden>ZIP contents
+            <select id="bulk-scope"></select>
+          </label>
+          <button type="button" id="bulk-save" class="secondary">Prepare bulk ZIP</button>
+          <button type="button" id="bulk-clear" class="secondary">Clear saved batches</button>
+        </div>
+        <a id="bulk-file" hidden>Download ZIP file</a>
+      </section>
       <div class="form-footer">
         <p id="status" role="status" aria-live="polite">CSV includes open interest when Breeze supplies it.</p>
-        <button id="download" type="submit">Download CSV</button>
+        <div class="download-actions">
+          <button id="bulk-open" class="secondary" type="button">Bulk download</button>
+          <button id="download" type="submit">Download CSV</button>
+        </div>
       </div>
     </form>
   </main>

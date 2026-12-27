@@ -77,6 +77,12 @@ a { display: inline-block; margin-top: 12px; color: var(--accent); text-underlin
   border-top: 1px solid var(--border); padding: 16px clamp(18px, 4vw, 35px);
   display: flex; justify-content: space-between; align-items: center; gap: 14px;
 }
+.download-actions, .bulk-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+#bulk-panel { border-top: 1px solid var(--border); background: #fbfcfe; }
+#bulk-panel h2 { margin-bottom: 7px; }
+#bulk-summary, #bulk-status { margin: 7px 0; }
+#bulk-progress { display: block; width: 100%; height: 12px; accent-color: var(--accent); }
+.bulk-actions { margin-top: 12px; }
 #status { font-size: .86rem; }
 #status.error { color: #a12b27; }
 #status.success { color: #146047; }
@@ -99,6 +105,7 @@ button:disabled { opacity: .65; cursor: progress; }
   .panels { grid-template-columns: 1fr; }
   section + section { border-left: 0; border-top: 1px solid var(--border); }
   .form-footer { flex-wrap: wrap; }
+  .download-actions { width: 100%; }
   .form-footer button { width: 100%; }
 }
 

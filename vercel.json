@@ -46,6 +46,14 @@
       "destination": "/static/app.js"
     },
     {
+      "source": "/bulk.js",
+      "destination": "/static/bulk.js"
+    },
+    {
+      "source": "/vendor/fflate.js",
+      "destination": "/static/vendor/fflate.js"
+    },
+    {
       "source": "/api/instruments",
       "destination": "/api/instruments.py"
     },
@@ -56,6 +64,10 @@
     {
       "source": "/api/download",
       "destination": "/api/download.py"
+    },
+    {
+      "source": "/api/bulk-plan",
+      "destination": "/api/bulk-plan.py"
     }
   ]
 }

@@ -10,6 +10,7 @@ from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from breeze import BrokerError, Catalog, MASTER_FILES
+from bulk import assemble_plan
 from history import export
 from nse_history import HistoricalCatalog
 
@@ -19,6 +20,8 @@ FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/bulk.js": ("bulk.js", "text/javascript; charset=utf-8"),
+    "/vendor/fflate.js": ("vendor/fflate.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -101,18 +104,28 @@ def make_routes(catalog=None, *, hosted=False):
             if not self.authorized(write=True):
                 return
             path = urlsplit(self.path).path
-            if (path.removesuffix(".py") if hosted else path) != "/api/download":
+            path = path.removesuffix(".py") if hosted else path
+            if path not in {"/api/download", "/api/bulk-plan"}:
                 self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 65536 or self.headers.get_content_type() != "application/json":
+                max_bytes = 262144 if path == "/api/bulk-plan" else 65536
+                if not 0 < length <= max_bytes or self.headers.get_content_type() != "application/json":
                     raise ValueError
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError
             except (ValueError, UnicodeError, TimeoutError):
                 self.json(HTTPStatus.BAD_REQUEST, {"error": "Invalid export request."})
+                return
+            if path == "/api/bulk-plan":
+                try:
+                    self.json(HTTPStatus.OK, assemble_plan(payload, catalog))
+                except ValueError as error:
+                    self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                except BrokerError as error:
+                    self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 return
             if not download_slot.acquire(blocking=False):
                 self.json(HTTPStatus.CONFLICT, {"error": "A download is already running in this app."})
@@ -124,7 +137,7 @@ def make_routes(catalog=None, *, hosted=False):
             except BrokerError as error:
                 self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:
-                if result.candles == 0:
+                if result.candles == 0 and payload.get("bulk") is not True:
                     self.json(HTTPStatus.NOT_FOUND, {
                         "error": "Breeze returned no candles. Check the instrument, timeframe, and trading dates."
                     })

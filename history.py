@@ -5,13 +5,13 @@ import io
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
-from time import monotonic
+from time import monotonic, sleep
 from zipfile import ZIP_DEFLATED, ZipFile
 from zoneinfo import ZoneInfo
 
 import requests
 
-from breeze import BrokerError, MASTER_FILES, historical_bars, normalize_strike, open_session
+from breeze import BrokerError, CODE_PATTERN, MASTER_FILES, historical_bars, normalize_strike, open_session
 from greeks import GREEK_COLUMNS, parse_inputs, row_greeks
 
 
@@ -123,7 +123,7 @@ def windows(first: date, last: date, interval: str, opening: time, closing: time
                 start = stop
 
 
-def plan(payload: dict):
+def selection_period(payload: dict):
     interval = field(payload, "interval")
     if interval not in INTERVALS:
         raise ValueError("Choose a supported timeframe.")
@@ -143,6 +143,11 @@ def plan(payload: dict):
         raise ValueError("Choose an ordered date range ending today or earlier.")
     if first.year < 1900:
         raise ValueError("Choose a trading date from 1900 onward.")
+    return interval, first, last, opening, closing, now
+
+
+def plan(payload: dict):
+    interval, first, last, opening, closing, now = selection_period(payload)
     requests_to_make = []
     for pair in windows(first, last, interval, opening, closing, now):
         requests_to_make.append(pair)
@@ -153,7 +158,7 @@ def plan(payload: dict):
     return interval, first, last, requests_to_make
 
 
-def selections(payload: dict, catalog) -> list[MarketInstrument]:
+def selections(payload: dict, catalog, *, bulk=False) -> list[MarketInstrument]:
     entries = payload.get("instruments", [payload])
     if not isinstance(entries, list) or not entries or not all(isinstance(item, dict) for item in entries):
         raise ValueError("Enter at least one stock or index.")
@@ -166,8 +171,16 @@ def selections(payload: dict, catalog) -> list[MarketInstrument]:
             exchange = field(item, "exchange")
             if exchange not in MASTER_FILES:
                 raise ValueError("Choose NSE or BSE for each cash instrument.")
-            result.append(MarketInstrument(exchange, catalog.resolve(field(item, "instrument"), exchange)))
+            symbol = field(item, "instrument")
+            if bulk:
+                if not CODE_PATTERN.fullmatch(symbol):
+                    raise ValueError("Bulk batches require verified Breeze codes.")
+            else:
+                symbol = catalog.resolve(symbol, exchange)
+            result.append(MarketInstrument(exchange, symbol))
         elif product in ("futures", "options"):
+            if bulk:
+                raise ValueError("Bulk downloads support stocks and spot indices.")
             result.append(nifty_selection(item, product))
         else:
             raise ValueError("Choose stocks and indices, NIFTY futures, or NIFTY options.")
@@ -214,7 +227,7 @@ def numeric(value):
     raise BrokerError("Breeze returned a nonnumeric market-data field.")
 
 
-def collect_bars(session, app_key, token, instrument, interval, request_windows, deadline, *, verify_cash=False):
+def collect_bars(session, app_key, token, instrument, interval, request_windows, deadline, *, verify_cash=False, pace=None):
     bars = {}
     contract_fields = instrument.request_fields()
     for start, end in request_windows:
@@ -227,6 +240,8 @@ def collect_bars(session, app_key, token, instrument, interval, request_windows,
             "to_date": end.strftime(WIRE_FORMAT),
         }
         try:
+            if pace:
+                pace()
             for row in historical_bars(session, app_key, token, params):
                 if not instrument.accepts(row, verify_cash=verify_cash):
                     raise BrokerError("Breeze returned candles for a different contract.")
@@ -269,7 +284,8 @@ def export(payload: dict, catalog, *, time_budget: int | None = None) -> Downloa
     login_token = field(payload, "loginToken", 512)
     if not app_key.isascii() or any(ord(char) < 33 for char in app_key):
         raise ValueError("Enter the Breeze app key without spaces.")
-    selected = selections(payload, catalog)
+    bulk = payload.get("bulk") is True
+    selected = selections(payload, catalog, bulk=bulk)
     greek_inputs = parse_inputs(payload, interval) if any(item.product == "options" for item in selected) else None
     instruments = {instrument: contract_period(instrument, request_windows) for instrument in dict.fromkeys(selected)}
     window_count = sum(map(len, instruments.values()))
@@ -287,11 +303,21 @@ def export(payload: dict, catalog, *, time_budget: int | None = None) -> Downloa
     all_bars = {}
     spot = {}
     spot_failed = False
+    last_call = float("-inf")
+
+    def pace():
+        nonlocal last_call
+        sleep(max(0, 0.75 - (monotonic() - last_call)))
+        last_call = monotonic()
+
     with requests.Session() as session:
+        if bulk:
+            pace()
         token = open_session(session, app_key, login_token)
         for instrument, contract_windows in instruments.items():
             try:
-                bars = collect_bars(session, app_key, token, instrument, interval, contract_windows, deadline)
+                bars = collect_bars(session, app_key, token, instrument, interval, contract_windows, deadline,
+                                    verify_cash=bulk, pace=pace if bulk else None)
             except BrokerError as error:
                 if len(selected) > 1:
                     raise BrokerError(f"{instrument.label}: {error}") from None

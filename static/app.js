@@ -432,9 +432,25 @@ form.addEventListener("submit", async (event) => {
     const greekSummary = optionRows ? ` Greeks calculated for ${numbers.format(greekRows)} of ${numbers.format(optionRows)} option ${optionRows === 1 ? "candle" : "candles"}.` : "";
     message(`Downloaded ${numbers.format(count)} ${count === 1 ? "candle" : "candles"}${summary}.${missing}${greekSummary}`, "success");
   } catch (error) {
-    message(error.message || "Download failed. Try again.", "error");
+    const limit = error.message?.includes("too many Breeze requests");
+    const cash = entries.every((item) => !item.product || item.product === "cash");
+    message(limit && cash ? "This selection is too large for one request. Choose Bulk download."
+      : error.message || "Download failed. Try again.", "error");
   } finally {
     submit.disabled = false;
     updateDownloadButton();
   }
+});
+
+createBulkDownload({
+  draft: () => ({
+    instruments: entriesForDownload(),
+    interval: interval.value,
+    fromDate: startDate.value,
+    toDate: endDate.value,
+    fromTime: $("fromTime").value,
+    toTime: $("toTime").value,
+  }),
+  today: () => indiaDate(new Date()),
+  notify: message,
 });
