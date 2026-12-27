@@ -87,7 +87,10 @@
           </div>
           <div class="instrument-actions">
             <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
-            <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
+            <div class="instrument-buttons">
+              <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
+              <button type="button" id="clear-instruments" class="secondary" disabled>Clear all</button>
+            </div>
           </div>
           <ul id="selected-instruments" aria-label="Instruments added to this download" hidden></ul>
 

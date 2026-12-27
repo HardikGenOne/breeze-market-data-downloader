@@ -40,6 +40,7 @@ input::placeholder, textarea::placeholder { color: #66748a; opacity: 1; }
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px; margin: 8px 0 14px;
 }
+.instrument-buttons { display: flex; flex: none; gap: 8px; }
 .hint { font-size: .83rem; }
 .lookup { min-height: 1.15em; }
 .instrument-field { position: relative; min-width: 0; }

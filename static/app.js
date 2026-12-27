@@ -6,6 +6,7 @@ const suggestions = $("instruments");
 const lookup = $("lookup");
 const added = $("selected-instruments");
 const add = $("add-instrument");
+const clearInstruments = $("clear-instruments");
 const product = $("product");
 const expirySource = $("expiry-source");
 const expiryCycle = $("expiry-cycle");
@@ -122,8 +123,7 @@ function renderSelection() {
     added.append(chip);
   }
   added.hidden = selected.length === 0;
-  updateDownloadButton();
-  updateGreeksFields();
+  updateEditor();
 }
 
 function activeToken() {
@@ -146,6 +146,7 @@ function closeSuggestions() {
 
 function updateEditor() {
   add.disabled = !pendingInstruments().length;
+  clearInstruments.disabled = !(selected.length || instrument.value || derivativeDraft);
   updateDownloadButton();
   updateGreeksFields();
 }
@@ -337,6 +338,21 @@ add.addEventListener("click", () => {
     if (product.value === "futures") expiry.value = manualExpiry.value = "";
     updateContractFields();
     (product.value === "options" ? strike : expiry).focus();
+  }
+  renderSelection();
+});
+clearInstruments.addEventListener("click", () => {
+  selected.length = 0;
+  instrument.value = "";
+  derivativeDraft = false;
+  expiry.value = manualExpiry.value = optionSide.value = strike.value = "";
+  if (product.value === "cash") {
+    scheduleLookup();
+    instrument.focus();
+  } else {
+    closeSuggestions();
+    updateContractFields();
+    expiry.focus();
   }
   renderSelection();
 });
