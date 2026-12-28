@@ -22,7 +22,7 @@ The ZIP uses the same CSV columns and IST timestamps as a regular cash export, w
 
 ### FYERS bulk stock downloads
 
-Paste NSE stock names or symbols, choose the timeframe and dates, and select **FYERS Standard** under **Bulk data source** before clicking **Bulk download**. Enter your FYERS App ID and access token in **FYERS credentials**. The FYERS planner checks the stock list against the FYERS NSE symbol master and supports 1-, 5-, and 30-minute and daily candles. Choose an end date before today in India. Each job can cover up to 366 calendar days, subject to your FYERS plan's historical coverage.
+Paste NSE stock names or symbols, choose the timeframe and dates, and select **FYERS Standard** under **Bulk data source** before clicking **Bulk download**. Enter your FYERS App ID and access token in **FYERS credentials**. The FYERS planner checks the stock list against the FYERS NSE symbol master and supports 1-, 5-, and 30-minute and daily candles. Each job can cover up to 366 calendar days. For intraday candles, choose dates within the latest year ending before today in India.
 
 One year of 5-minute candles for 500 stocks uses about 2,000 History API calls. The downloader paces requests below the Standard plan's 50-per-minute data limit. [FYERS rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
 

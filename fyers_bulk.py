@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 from math import ceil
@@ -55,6 +56,13 @@ def fyers_period(payload):
         raise ValueError("FYERS bulk supports 1, 5, or 30 minutes, or 1 day.")
     if last >= now.date():
         raise ValueError("For FYERS bulk, choose an end date before today in India.")
+    if payload.get("provider") != "fyers-prime" and interval != "1day":
+        previous_year = now.year - 1
+        day = min(now.day, monthrange(previous_year, now.month)[1])
+        earliest = date(previous_year, now.month, day)
+        if first < earliest:
+            raise ValueError(f"FYERS Standard only provides the latest year of intraday history. "
+                             f"Choose a start date of {earliest.isoformat()} or later.")
     if opening.microsecond or closing.microsecond:
         raise ValueError("Use whole seconds for the daily time window.")
     return interval, first, last, opening, closing
