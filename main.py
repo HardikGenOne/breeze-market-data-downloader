@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from urllib.parse import parse_qs, urlsplit
 
-from fyers import BrokerError, FyersRateLimited, check_prime, exchange_auth_code
+from fyers import BrokerError, FyersRateLimited, FyersUnavailable, check_prime, exchange_auth_code
 from fyers_bulk import FYERS_PROVIDERS, FyersStockCatalog, assemble_fyers_plan, export_fyers_batch
 from fyers_nifty import ListedNifty, contract_lookup
 
@@ -158,6 +158,8 @@ def make_routes(catalog=None, *, hosted=False):
             except FyersRateLimited as error:
                 self.send(HTTPStatus.TOO_MANY_REQUESTS, "application/json; charset=utf-8",
                           json.dumps({"error": str(error)}).encode(), (("Retry-After", str(error.retry_after)),))
+            except FyersUnavailable as error:
+                self.json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)})
             except BrokerError as error:
                 self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:

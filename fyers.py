@@ -27,6 +27,10 @@ class BrokerError(RuntimeError):
     pass
 
 
+class FyersUnavailable(BrokerError):
+    pass
+
+
 class FyersRateLimited(BrokerError):
     def __init__(self, headers):
         seconds = headers.get("Retry-After", "")
@@ -83,9 +87,9 @@ def fyers_get(session, url, app_id, token, *, params=None):
             timeout=(8, 25), verify=certifi.where(), allow_redirects=False,
         )
     except requests.Timeout:
-        raise BrokerError("FYERS timed out. Try the request again.") from None
+        raise FyersUnavailable("FYERS timed out.") from None
     except requests.RequestException:
-        raise BrokerError("Could not connect to FYERS over HTTPS.") from None
+        raise FyersUnavailable("Could not connect to FYERS over HTTPS.") from None
     status = response.status_code
     try:
         result = response.json(parse_float=Decimal)
@@ -102,6 +106,8 @@ def fyers_get(session, url, app_id, token, *, params=None):
         raise BrokerError("FYERS returned HTTP 403. Verify that Historical data is granted for this app.")
     if status in {400, 404, 422}:
         raise BrokerError(rejection_message(status, result, app_id, token))
+    if status in {408, 500, 502, 503, 504}:
+        raise FyersUnavailable(f"FYERS is temporarily unavailable (HTTP {status}).")
     if status != 200:
         raise BrokerError(f"FYERS returned HTTP status {status}.")
     if not isinstance(result, dict):

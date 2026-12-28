@@ -6,9 +6,12 @@ const STANDARD_EXPIRED_BUDGET = 10;
 // Preserve the lock shared with FYERS jobs in tabs opened before this release.
 const BULK_LOCK = "breeze-bulk-export";
 const BULK_SOURCES = {
-  fyers: { name: "FYERS Standard", budget: 5000, spacing: 1350, parallel: 1, zipGroup: 50 },
-  "fyers-prime": { name: "FYERS Prime", budget: 500000, spacing: 150, parallel: 6, zipGroup: 25 },
+  fyers: { name: "FYERS Standard", budget: 5000, spacing: 1350, zipGroup: 50 },
+  "fyers-prime": { name: "FYERS Prime", budget: 500000, spacing: 500, zipGroup: 25 },
 };
+const IST_CLOCK = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit",
+});
 
 function openBulkDatabase(provider) {
   return new Promise((resolve, reject) => {
@@ -55,6 +58,16 @@ async function responseError(response) {
   if (response.status === 429) {
     error.retryAfter = Math.max(60, Number(response.headers.get("Retry-After")) || 0);
   }
+  error.transient = [408, 503, 504].includes(response.status) || (response.status === 502 && !result?.error);
+  return error;
+}
+
+function networkFailure(error) {
+  if (error instanceof TypeError) {
+    const interrupted = new Error("The network connection was interrupted.");
+    interrupted.transient = true;
+    return interrupted;
+  }
   return error;
 }
 
@@ -96,7 +109,7 @@ function parseBulkCsv(bytes, entry, span, interval, batch) {
 
 async function readBulkBatch(response, task, plan, index) {
   if (!response.ok) throw await responseError(response);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer().catch((error) => { throw networkFailure(error); }));
   const zipped = response.headers.get("Content-Type")?.startsWith("application/zip");
   const singleFilename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1];
   const files = zipped ? fflate.unzipSync(bytes) : { [singleFilename]: bytes };
@@ -184,6 +197,7 @@ function createBulkDownload({ draft, today, notify, kind }) {
         plan.provider === "fyers" && plan.interval !== "1day" && plan.expiredCalls > STANDARD_EXPIRED_BUDGET
           ? "Standard allows 10 expired intraday calls per day." : "",
         plan.calls > broker().budget ? "Expect to resume on later days." : "",
+        plan.provider === "fyers-prime" ? "Runs one batch at a time with automatic retries." : "",
         plan.provider === "fyers-prime" ? "ZIPs contain up to 25 instruments each." : "",
       ].join(" ").trim();
       progress.hidden = false;
@@ -301,7 +315,7 @@ function createBulkDownload({ draft, today, notify, kind }) {
   pause.addEventListener("click", () => {
     stopRequested = true;
     wakePause?.();
-    redraw("Pausing after the in-flight batches finish…");
+    redraw("Pausing…");
   });
 
   async function saveBatch(parts) {
@@ -334,6 +348,18 @@ function createBulkDownload({ draft, today, notify, kind }) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, bulk: true }),
+    }).catch((error) => { throw networkFailure(error); });
+  }
+
+  function waitForBatch(deadline) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(finish, Math.min(deadline - Date.now(), 2_000_000_000));
+      function finish() {
+        clearTimeout(timer);
+        wakePause = null;
+        resolve();
+      }
+      wakePause = finish;
     });
   }
 
@@ -342,6 +368,7 @@ function createBulkDownload({ draft, today, notify, kind }) {
     if (!job) return "Prepare a bulk job first.";
     const plan = job.plan;
     const source = plan.provider;
+    const prime = source === "fyers-prime";
     const settings = BULK_SOURCES[source];
     const credentials = {
       fyersAppId: document.getElementById("fyers-app").value.trim(),
@@ -352,87 +379,96 @@ function createBulkDownload({ draft, today, notify, kind }) {
       return `Enter your ${settings.name} credentials to continue.`;
     }
     discardPreparedFile();
-    if (source === "fyers-prime") {
-      redraw("Checking FYERS Prime access…");
-      const response = await postBulk({ provider: source, verifyPrime: true, ...credentials });
-      if (!response.ok) throw await responseError(response);
-      if ((await response.json()).prime !== true) throw new Error("FYERS Prime access could not be confirmed.");
-      if (!stopRequested) navigator.storage?.persist?.().catch(() => {});
-    }
     let quota = await readState("quota", source, "stocks");
-    let cursor = job.next;
-    let failed = false;
-    let cooldownUntil = 0;
-    let budgetReached = "";
-    const pending = [];
-    const canLaunch = () => !stopRequested && !failed && !budgetReached && cursor < plan.batches;
+    let verifyPrime = prime;
+    let reconnects = 0;
     const storeQuota = async () => {
       await bulkTransaction(await database(source, "stocks"), ["state"], "readwrite",
         (tx) => tx.objectStore("state").put(quota, "quota"));
     };
-    try {
-      while (pending.length || canLaunch()) {
-        while (canLaunch() && pending.length < settings.parallel) {
-          const day = today();
-          if (quota?.day !== day) quota = { ...quota, day, calls: 0, expired: 0, next: quota?.next ?? 0 };
-          const task = bulkTask(plan, cursor);
-          if (quota.calls + task.calls > settings.budget) {
-            budgetReached = `Paused at this browser’s daily ${settings.name} budget. Resume on a later day with a fresh token.`;
-            break;
-          }
-          const expired = source === "fyers" && plan.kind === "nifty" && plan.interval !== "1day"
-            ? task.instruments.filter((item) => item.expiry < day).length : 0;
-          if ((quota.expired ?? 0) + expired > STANDARD_EXPIRED_BUDGET) {
-            budgetReached = "Paused at FYERS Standard’s 10 expired intraday calls per day. Resume on a later day.";
-            break;
-          }
-          if (quota.next > Date.now()) {
-            const wait = quota.next - Date.now();
-            if (quota.cooldownUntil > Date.now()) redraw("Waiting for the broker’s cooldown…");
-            await new Promise((resolve) => {
-              const timer = setTimeout(finish, Math.min(wait, 2_000_000_000));
-              function finish() {
-                clearTimeout(timer);
-                wakePause = null;
-                resolve();
-              }
-              wakePause = finish;
-            });
-            continue;
-          }
-          const spacing = settings.spacing * task.calls;
-          quota = { day, calls: quota.calls + task.calls, expired: (quota.expired ?? 0) + expired, next: Date.now() + spacing };
-          await storeQuota();
-          if (!canLaunch()) break;
-          quota.next = Date.now() + spacing;
-          const index = cursor++;
-          redraw(`Fetching batch ${display.format(index + 1)}…`);
-          pending.push(postBulk({
-            ...task.span, instruments: task.instruments, interval: plan.interval,
-            provider: source, kind: plan.kind, ...credentials,
-          }).then((response) => readBulkBatch(response, task, plan, index))
-            .then((parts) => ({ parts }))
-            .catch((error) => {
-              failed = true;
-              if (error.retryAfter) cooldownUntil = Math.max(cooldownUntil, Date.now() + error.retryAfter * 1000);
-              wakePause?.();
-              return { error };
-            }));
-        }
-        if (!pending.length) break;
-        const result = await pending.shift();
-        if (result.error) throw result.error;
-        await saveBatch(result.parts);
+    const resetDay = (day) => {
+      if (quota?.day !== day) {
+        quota = { ...quota, day, calls: 0, expired: 0, rateLimits: 0, next: quota?.next ?? 0 };
       }
-    } finally {
-      await Promise.all(pending);
-      if (cooldownUntil) {
-        quota.next = Math.max(quota.next, cooldownUntil);
-        quota.cooldownUntil = cooldownUntil;
+    };
+    while (job.next < plan.batches && !stopRequested) {
+      const day = today();
+      resetDay(day);
+      if (quota.next > Date.now()) {
+        if (quota.cooldownUntil > Date.now()) {
+          const retryTime = IST_CLOCK.format(quota.next);
+          redraw(`${quota.waitMessage || "FYERS cooldown."} Retrying automatically at ${retryTime} IST.`);
+        }
+        await waitForBatch(quota.next);
+        continue;
+      }
+      try {
+        if (verifyPrime) {
+          redraw("Checking FYERS Prime access…");
+          const response = await postBulk({ provider: source, verifyPrime: true, ...credentials });
+          if (!response.ok) throw await responseError(response);
+          if ((await response.json()).prime !== true) throw new Error("FYERS Prime access could not be confirmed.");
+          verifyPrime = false;
+          reconnects = 0;
+          if (!stopRequested) navigator.storage?.persist?.().catch(() => {});
+          continue;
+        }
+        const task = bulkTask(plan, job.next);
+        if (quota.calls + task.calls > settings.budget) {
+          return `Paused at this browser’s daily ${settings.name} budget. Resume on a later day with a fresh token.`;
+        }
+        const expired = !prime && plan.kind === "nifty" && plan.interval !== "1day"
+          ? task.instruments.filter((item) => item.expiry < day).length : 0;
+        if ((quota.expired ?? 0) + expired > STANDARD_EXPIRED_BUDGET) {
+          return "Paused at FYERS Standard’s 10 expired intraday calls per day. Resume on a later day.";
+        }
+        const spacing = Math.max(settings.spacing, quota.primeSpacing ?? 0) * task.calls;
+        quota.calls += task.calls;
+        quota.expired = (quota.expired ?? 0) + expired;
+        quota.next = Date.now() + spacing;
+        quota.cooldownUntil = 0;
+        quota.waitMessage = "";
         await storeQuota();
+        if (stopRequested) break;
+        quota.next = Date.now() + spacing;
+        redraw(`Fetching batch ${display.format(job.next + 1)}…`);
+        const response = await postBulk({
+          ...task.span, instruments: task.instruments, interval: plan.interval,
+          provider: source, kind: plan.kind, ...credentials,
+        });
+        await saveBatch(await readBulkBatch(response, task, plan, job.next));
+        reconnects = 0;
+      } catch (error) {
+        resetDay(today());
+        if (error.retryAfter) {
+          const limits = (quota.rateLimits ?? 0) + 1;
+          quota.rateLimits = limits;
+          const requestedRetry = Date.now() + error.retryAfter * 1000;
+          quota.cooldownUntil = requestedRetry;
+          quota.waitMessage = "FYERS rate limit.";
+          if (prime) {
+            quota.primeSpacing = Math.max(quota.primeSpacing ?? 0, settings.spacing * 2 ** Math.min(limits, 2));
+            if (limits >= 3) {
+              const nextDay = Date.parse(`${quota.day}T00:05:00+05:30`) + 86400000;
+              quota.cooldownUntil = Math.max(requestedRetry, nextDay);
+              quota.waitMessage = "FYERS has repeatedly rate-limited the job. Waiting until the next IST day.";
+            } else {
+              quota.cooldownUntil = Math.max(requestedRetry, Date.now() + (limits === 1 ? 90000 : 300000));
+              quota.waitMessage = "FYERS rate limit. Slowing the download.";
+            }
+          }
+        } else if (prime && error.transient) {
+          const delay = Math.min(300000, 15000 * 2 ** Math.min(reconnects++, 5));
+          quota.cooldownUntil = Date.now() + delay;
+          quota.waitMessage = error.message;
+        } else {
+          throw error;
+        }
+        quota.next = Math.max(quota.next, quota.cooldownUntil);
+        await storeQuota();
+        if (!prime) throw error;
       }
     }
-    if (budgetReached) return budgetReached;
     return job.next === plan.batches ? "All batches are saved. Prepare the ZIP below."
       : "Paused. Your completed batches are saved in this browser.";
   }, { pausable: true }));

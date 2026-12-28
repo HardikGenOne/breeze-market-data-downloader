@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import certifi
 import requests
 
-from fyers import IST, RESOLUTIONS, BrokerError, FyersRateLimited, fyers_credentials, historical_candles
+from fyers import IST, RESOLUTIONS, BrokerError, FyersRateLimited, FyersUnavailable, fyers_credentials, historical_candles
 from fyers_nifty import archive_start, nifty_contract, read_date, years_ago
 
 
@@ -331,7 +331,7 @@ def export_fyers_batch(payload):
                 if stamp in bars:
                     raise BrokerError("FYERS returned duplicate candle timestamps.")
                 bars[stamp] = values
-        except FyersRateLimited:
+        except (FyersRateLimited, FyersUnavailable):
             raise
         except BrokerError as error:
             raise BrokerError(f"{symbol}, {interval}, {first} to {last}. {error}") from None

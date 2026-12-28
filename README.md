@@ -33,7 +33,7 @@ FYERS Standard offers the latest two years of expired F&O history and allows up 
 ## Plan limits
 
 - **Standard** jobs cover up to 366 calendar days. Intraday candles are limited to the latest year. A year of candles for 500 stocks uses about 2,000 History API calls at up to 100 calendar days per symbol per request. The downloader runs below the Standard limit of 50 data calls per minute.
-- **Prime** supports multi-year ranges. The FYERS profile confirms active Prime access each time a job starts or resumes. The downloader runs up to six HTTP batches in parallel and targets about 400 FYERS data calls per minute. A rate-limit response pauses the run and saves the cooldown. Large jobs keep compressed batches in browser storage and export up to 25 stocks per ZIP.
+- **Prime** supports multi-year ranges. The FYERS profile confirms active Prime access each time a job starts or resumes. The downloader sends one HTTP batch at a time, up to about 120 FYERS data calls per minute. It waits and retries the same batch automatically on temporary rate limits or connection failures. Repeated rate limits slow the download further and defer retries to the next IST day when needed. Keep the tab open and signed in. Large jobs keep compressed batches in browser storage and export up to 25 stocks per ZIP.
 
 [FYERS history and plan coverage](https://support.fyers.in/portal/en/kb/articles/how-can-i-get-historical-data-for-a-symbol-over-a-specific-date-range-using-the-history-api) · [FYERS rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
 
