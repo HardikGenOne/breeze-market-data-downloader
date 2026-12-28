@@ -1,7 +1,7 @@
 """Read-only FYERS History API client."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import certifi
@@ -50,6 +50,26 @@ def fyers_credentials(payload):
     return app_id, token
 
 
+def rejection_message(status, result, app_id, token):
+    detail = ""
+    code = ""
+    if isinstance(result, dict):
+        candidate_code = str(result.get("code", ""))
+        if re.fullmatch(r"-?[0-9]{1,6}", candidate_code):
+            code = f", code {candidate_code}"
+        detail = result.get("message") or result.get("detail")
+        if isinstance(detail, list):
+            messages = [issue.get("msg") for issue in detail[:3] if isinstance(issue, dict)]
+            detail = "; ".join(message for message in messages if isinstance(message, str))
+        if isinstance(detail, str):
+            detail = detail.replace(token, "[redacted]").replace(app_id, "[redacted]")
+            detail = " ".join(detail.split())[:240]
+        else:
+            detail = ""
+    description = f"FYERS rejected the request (HTTP {status}{code})"
+    return f"{description}. {detail}" if detail else f"{description}."
+
+
 def fyers_get(session, url, app_id, token, *, params=None):
     try:
         response = session.get(
@@ -76,6 +96,8 @@ def fyers_get(session, url, app_id, token, *, params=None):
         raise BrokerError("FYERS returned HTTP 401. Check the full App ID and generate a fresh access token.")
     if status == 403:
         raise BrokerError("FYERS returned HTTP 403. Verify that Historical data is granted for this app.")
+    if status in {400, 404, 422}:
+        raise BrokerError(rejection_message(status, result, app_id, token))
     if status != 200:
         raise BrokerError(f"FYERS returned HTTP status {status}.")
     if not isinstance(result, dict):
@@ -94,18 +116,23 @@ def check_prime(payload):
         raise ValueError("FYERS did not confirm Prime for this account. Use a Prime account token or select FYERS Standard.")
 
 
-def historical_candles(session, app_id, token, symbol, resolution, start, end):
+def historical_candles(session, app_id, token, symbol, resolution, start, end, *, calendar_dates=False):
+    if calendar_dates:
+        range_from = start.date().isoformat()
+        range_to = (end - timedelta(microseconds=1)).date().isoformat()
+    else:
+        range_from = int(start.replace(tzinfo=IST).timestamp())
+        range_to = int(end.replace(tzinfo=IST).timestamp()) - 1
     result = fyers_get(session, HISTORY_URL, app_id, token, params={
-        "symbol": symbol, "resolution": resolution, "date_format": 0,
-        "range_from": int(start.replace(tzinfo=IST).timestamp()),
-        "range_to": int(end.replace(tzinfo=IST).timestamp()) - 1,
+        "symbol": symbol, "resolution": resolution, "date_format": int(calendar_dates),
+        "range_from": range_from, "range_to": range_to,
         "cont_flag": 0,
     })
     try:
         if result.get("s") == "no_data":
             return []
         if result.get("s") != "ok":
-            raise BrokerError("FYERS rejected the request. Check access to historical data and the instrument.")
+            raise BrokerError(rejection_message(200, result, app_id, token))
         rows = []
         for stamp, *values in result["candles"]:
             if type(stamp) is not int or len(values) != 5:

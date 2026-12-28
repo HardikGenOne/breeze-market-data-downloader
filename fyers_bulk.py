@@ -114,7 +114,9 @@ def export_fyers_batch(payload):
         symbol = f"NSE:{code}"
         try:
             with requests.Session() as session:
-                rows = historical_candles(session, app_id, token, symbol, RESOLUTIONS[interval], start, end)
+                rows = historical_candles(
+                    session, app_id, token, symbol, RESOLUTIONS[interval], start, end, calendar_dates=True,
+                )
             bars = {}
             for stamp, values in rows:
                 if not first <= stamp.date() <= last or (not daily and not opening <= stamp.time() < closing):
@@ -127,7 +129,7 @@ def export_fyers_batch(payload):
         except FyersRateLimited:
             raise
         except BrokerError as error:
-            raise BrokerError(f"{symbol}: {error}") from None
+            raise BrokerError(f"{symbol}, {interval}, {first} to {last}. {error}") from None
         output = io.StringIO(newline="")
         writer = csv.writer(output)
         writer.writerow(CSV_COLUMNS)
