@@ -22,6 +22,14 @@ Click **Prepare FYERS download** and **Start batches**. Keep the tab open while 
 
 Choose **Prepare bulk ZIP** or **Prepare partial ZIP**, then **Download ZIP file**. Archives contain a chronological CSV for each included stock. The merger checks the symbol, timeframe, dates, and ordering. Missing candles stay as gaps. If the broker returns no candles for a stock, its CSV contains the header.
 
+## Download NIFTY futures and options
+
+Set **Market** to **NIFTY futures and options** and select the contract type. **Currently listed** uses the FYERS derivatives symbol master. For **Expired**, sign in to FYERS, select the expiry year, and click **Load expiries**. Choose the expiry, and for options choose weekly or monthly, a strike or **All strikes**, and CE, PE, or both. Add contracts to include several expiries and contract types in the same ZIP.
+
+Choose a history range that overlaps each selected contract. **Use expiry day** sets both dates to the selected past expiry. Downloads stop at each contract's expiry and use the dates covered by your FYERS plan. A derivatives CSV includes open interest when supplied, expiry, contract type, strike, and option side. The downloader keeps separate jobs for stocks and NIFTY contracts.
+
+FYERS Standard offers the latest two years of expired F&O history and allows up to 10 expired intraday API requests per day. The downloader pauses at that budget and can resume on a later day. FYERS documents Prime's NSE archive from October 10, 2018, subject to contract availability. [FYERS expired F&O coverage and limits](https://support.fyers.in/portal/en/kb/articles/how-do-i-get-data-for-expired-f-o-contracts)
+
 ## Plan limits
 
 - **Standard** jobs cover up to 366 calendar days. Intraday candles are limited to the latest year. A year of candles for 500 stocks uses about 2,000 History API calls at up to 100 calendar days per symbol per request. The downloader runs below the Standard limit of 50 data calls per minute.

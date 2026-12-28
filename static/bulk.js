@@ -1,6 +1,8 @@
 "use strict";
 
 const BULK_COLUMNS = "timestamp_ist,exchange,fyers_symbol,timeframe,open,high,low,close,volume,open_interest";
+const NIFTY_COLUMNS = BULK_COLUMNS + ",expiry,contract_type,strike,option_side";
+const STANDARD_EXPIRED_BUDGET = 10;
 // Preserve the lock shared with FYERS jobs in tabs opened before this release.
 const BULK_LOCK = "breeze-bulk-export";
 const BULK_SOURCES = {
@@ -35,8 +37,10 @@ function bulkTransaction(database, stores, mode, work) {
 function bulkTask(plan, index) {
   for (const span of plan.spans) {
     if (index < span.batches) {
-      const start = index * span.group;
-      const instruments = plan.instruments.slice(start, start + span.group);
+      const offset = span.offset ?? 0;
+      const start = offset + index * span.group;
+      const end = Math.min(start + span.group, offset + (span.count ?? plan.instruments.length));
+      const instruments = plan.instruments.slice(start, end);
       const { fromDate, toDate, fromTime, toTime } = span;
       return { span: { fromDate, toDate, fromTime, toTime }, instruments, calls: span.calls * instruments.length };
     }
@@ -58,7 +62,8 @@ function parseBulkCsv(bytes, entry, span, interval, batch) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const headerEnd = text.indexOf("\n");
   const expectedSymbol = `${entry.exchange}:${entry.instrument}`;
-  if (headerEnd === -1 || text.slice(0, headerEnd).trimEnd() !== BULK_COLUMNS) {
+  const expectedColumns = entry.expiry ? NIFTY_COLUMNS : BULK_COLUMNS;
+  if (headerEnd === -1 || text.slice(0, headerEnd).trimEnd() !== expectedColumns) {
     throw new Error("The batch returned an unexpected CSV format.");
   }
   let first = "";
@@ -70,7 +75,9 @@ function parseBulkCsv(bytes, entry, span, interval, batch) {
     const [timestamp, exchange, instrument, timeframe] = fields;
     const day = timestamp.slice(0, 10);
     const clock = timestamp.slice(11, 19);
-    if (fields.length !== 10 || exchange !== entry.exchange || instrument !== expectedSymbol
+    if (fields.length !== (entry.expiry ? 14 : 10) || exchange !== entry.exchange || instrument !== expectedSymbol
+        || (entry.expiry && (fields[10] !== entry.expiry || fields[11] !== entry.product
+          || fields[12] !== entry.strike || fields[13] !== entry.side))
         || timeframe !== interval || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+05:30$/.test(timestamp)
         || day < span.fromDate || day > span.toDate
         || (interval !== "1day" && (clock < span.fromTime || clock >= span.toTime))
@@ -116,7 +123,7 @@ async function readBulkBatch(response, task, plan, index) {
   return parts;
 }
 
-function createBulkDownload({ draft, today, notify }) {
+function createBulkDownload({ draft, today, notify, kind }) {
   const panel = document.getElementById("bulk-panel");
   const summary = document.getElementById("bulk-summary");
   const progress = document.getElementById("bulk-progress");
@@ -137,14 +144,15 @@ function createBulkDownload({ draft, today, notify }) {
   let stopRequested = false;
   let canPause = false;
   let wakePause;
-  const database = (source = provider.value) => {
-    if (!databases.has(source)) databases.set(source, openBulkDatabase(source));
-    return databases.get(source);
+  const database = (source = provider.value, market = kind.value) => {
+    const key = market === "nifty" ? `${source}-nifty` : source;
+    if (!databases.has(key)) databases.set(key, openBulkDatabase(key));
+    return databases.get(key);
   };
   const broker = () => BULK_SOURCES[provider.value];
 
-  async function readState(key, source) {
-    return bulkTransaction(await database(source), ["state"], "readonly", (tx) => tx.objectStore("state").get(key));
+  async function readState(key, source, market) {
+    return bulkTransaction(await database(source, market), ["state"], "readonly", (tx) => tx.objectStore("state").get(key));
   }
 
   function discardPreparedFile() {
@@ -154,7 +162,7 @@ function createBulkDownload({ draft, today, notify }) {
   }
 
   function redraw(note = "") {
-    provider.disabled = open.disabled = working;
+    kind.disabled = provider.disabled = open.disabled = working;
     panel.hidden = !job && !working && !note;
     start.disabled = working || !job || job.next >= job.plan.batches;
     updateDates.hidden = job?.next !== 0;
@@ -171,8 +179,12 @@ function createBulkDownload({ draft, today, notify }) {
       summary.textContent = [
         `${display.format(plan.instruments.length)} ${plan.instruments.length === 1 ? "instrument" : "instruments"} · ${plan.interval} · ${plan.fromDate} to ${plan.toDate}.`,
         `About ${display.format(plan.calls)} ${broker().name} calls.`,
+        plan.expiredCalls ? `${display.format(plan.expiredCalls)} calls for expired contracts.` : "",
+        plan.clippedContracts ? "Some contracts start later due to your FYERS plan’s coverage." : "",
+        plan.provider === "fyers" && plan.interval !== "1day" && plan.expiredCalls > STANDARD_EXPIRED_BUDGET
+          ? "Standard allows 10 expired intraday calls per day." : "",
         plan.calls > broker().budget ? "Expect to resume on later days." : "",
-        plan.provider === "fyers-prime" ? "ZIPs contain up to 25 stocks each." : "",
+        plan.provider === "fyers-prime" ? "ZIPs contain up to 25 instruments each." : "",
       ].join(" ").trim();
       progress.hidden = false;
       progress.max = plan.batches;
@@ -230,7 +242,7 @@ function createBulkDownload({ draft, today, notify }) {
     });
     if (!response.ok) throw await responseError(response);
     const plan = await response.json();
-    if (plan.provider !== provider.value) {
+    if (plan.provider !== provider.value || (plan.kind ?? "stocks") !== kind.value) {
       throw new Error("The requested bulk data source is unavailable. Refresh the page and try again.");
     }
     return plan;
@@ -244,7 +256,9 @@ function createBulkDownload({ draft, today, notify }) {
         : "Resume or clear the saved job below.";
     }
     const payload = draft();
-    if (!payload.instruments.length) throw new Error("Paste the NSE stock list first.");
+    if (!payload.instruments.length) {
+      throw new Error(kind.value === "nifty" ? "Choose and add at least one NIFTY contract." : "Paste the NSE stock list first.");
+    }
     const plan = await requestPlan(payload);
     const prepared = { plan, next: 0, tails: {} };
     await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(prepared, "job"));
@@ -265,7 +279,7 @@ function createBulkDownload({ draft, today, notify }) {
     }
     const { fromTime, toTime } = previous.spans[0];
     const plan = await requestPlan({
-      instruments: previous.instruments, interval: previous.interval, fromDate, toDate, fromTime, toTime,
+      kind: previous.kind, instruments: previous.instruments, interval: previous.interval, fromDate, toDate, fromTime, toTime,
     });
     const prepared = { ...job, plan };
     await bulkTransaction(await database(), ["state"], "readwrite", (tx) => {
@@ -345,24 +359,31 @@ function createBulkDownload({ draft, today, notify }) {
       if ((await response.json()).prime !== true) throw new Error("FYERS Prime access could not be confirmed.");
       if (!stopRequested) navigator.storage?.persist?.().catch(() => {});
     }
-    let quota = await readState("quota");
+    let quota = await readState("quota", source, "stocks");
     let cursor = job.next;
     let failed = false;
     let cooldownUntil = 0;
-    let budgetReached = false;
+    let budgetReached = "";
     const pending = [];
     const canLaunch = () => !stopRequested && !failed && !budgetReached && cursor < plan.batches;
     const storeQuota = async () => {
-      await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(quota, "quota"));
+      await bulkTransaction(await database(source, "stocks"), ["state"], "readwrite",
+        (tx) => tx.objectStore("state").put(quota, "quota"));
     };
     try {
       while (pending.length || canLaunch()) {
         while (canLaunch() && pending.length < settings.parallel) {
           const day = today();
-          if (quota?.day !== day) quota = { ...quota, day, calls: 0, next: quota?.next ?? 0 };
+          if (quota?.day !== day) quota = { ...quota, day, calls: 0, expired: 0, next: quota?.next ?? 0 };
           const task = bulkTask(plan, cursor);
           if (quota.calls + task.calls > settings.budget) {
-            budgetReached = true;
+            budgetReached = `Paused at this browser’s daily ${settings.name} budget. Resume on a later day with a fresh token.`;
+            break;
+          }
+          const expired = source === "fyers" && plan.kind === "nifty" && plan.interval !== "1day"
+            ? task.instruments.filter((item) => item.expiry < day).length : 0;
+          if ((quota.expired ?? 0) + expired > STANDARD_EXPIRED_BUDGET) {
+            budgetReached = "Paused at FYERS Standard’s 10 expired intraday calls per day. Resume on a later day.";
             break;
           }
           if (quota.next > Date.now()) {
@@ -380,7 +401,7 @@ function createBulkDownload({ draft, today, notify }) {
             continue;
           }
           const spacing = settings.spacing * task.calls;
-          quota = { day, calls: quota.calls + task.calls, next: Date.now() + spacing };
+          quota = { day, calls: quota.calls + task.calls, expired: (quota.expired ?? 0) + expired, next: Date.now() + spacing };
           await storeQuota();
           if (!canLaunch()) break;
           quota.next = Date.now() + spacing;
@@ -388,7 +409,7 @@ function createBulkDownload({ draft, today, notify }) {
           redraw(`Fetching batch ${display.format(index + 1)}…`);
           pending.push(postBulk({
             ...task.span, instruments: task.instruments, interval: plan.interval,
-            provider: source, ...credentials,
+            provider: source, kind: plan.kind, ...credentials,
           }).then((response) => readBulkBatch(response, task, plan, index))
             .then((parts) => ({ parts }))
             .catch((error) => {
@@ -411,7 +432,7 @@ function createBulkDownload({ draft, today, notify }) {
         await storeQuota();
       }
     }
-    if (budgetReached) return `Paused at this browser’s daily ${settings.name} budget. Resume on a later day with a fresh token.`;
+    if (budgetReached) return budgetReached;
     return job.next === plan.batches ? "All batches are saved. Prepare the ZIP below."
       : "Paused. Your completed batches are saved in this browser.";
   }, { pausable: true }));
@@ -434,7 +455,7 @@ function createBulkDownload({ draft, today, notify }) {
       if (bytes > 1_000_000_000) throw new Error("ZIP is too large for the browser. Choose a smaller instrument group.");
       chunks.push(chunk);
     });
-    const header = new TextEncoder().encode(BULK_COLUMNS + "\r\n");
+    const header = new TextEncoder().encode((plan.kind === "nifty" ? NIFTY_COLUMNS : BULK_COLUMNS) + "\r\n");
     for (const entry of selection) {
       const key = `${entry.exchange}_${entry.instrument}`;
       const records = await bulkTransaction(await database(), ["parts"], "readonly",
@@ -459,7 +480,8 @@ function createBulkDownload({ draft, today, notify }) {
     if (!files) return "No saved files in that instrument group.";
     const partial = job.next < plan.batches ? "_partial" : "";
     const group = offset === null ? "" : `_instruments_${offset + 1}-${offset + selection.length}`;
-    fileLink.download = `${plan.provider}_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
+    const market = plan.kind === "nifty" ? "_nifty" : "";
+    fileLink.download = `${plan.provider}${market}_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
     fileLink.href = URL.createObjectURL(new Blob(chunks, { type: "application/zip" }));
     fileLink.hidden = false;
     const emptyNote = empty ? ` ${display.format(empty)} contain only the CSV header.` : "";
@@ -481,8 +503,9 @@ function createBulkDownload({ draft, today, notify }) {
     if (!("indexedDB" in window)) return;
     const version = ++loadVersion;
     const source = provider.value;
+    const market = kind.value;
     try {
-      const stored = await readState("job", source);
+      const stored = await readState("job", source, market);
       if (working || version !== loadVersion || !stored) return;
       job = stored;
       scopeOptions();
@@ -492,14 +515,16 @@ function createBulkDownload({ draft, today, notify }) {
     }
   }
 
-  provider.addEventListener("change", () => {
+  function switchJob() {
     if (working) return;
     job = null;
     discardPreparedFile();
     scopeOptions();
     redraw();
     loadSavedJob();
-  });
+  }
+  provider.addEventListener("change", switchJob);
+  kind.addEventListener("change", switchJob);
   loadSavedJob();
   return prepare;
 }

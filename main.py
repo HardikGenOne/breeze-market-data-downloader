@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fyers import BrokerError, FyersRateLimited, check_prime, exchange_auth_code
 from fyers_bulk import FYERS_PROVIDERS, FyersStockCatalog, assemble_fyers_plan, export_fyers_batch
+from fyers_nifty import ListedNifty, contract_lookup
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -20,6 +21,7 @@ FILES = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/bulk.js": ("bulk.js", "text/javascript; charset=utf-8"),
     "/fyers-login.js": ("fyers-login.js", "text/javascript; charset=utf-8"),
+    "/nifty.js": ("nifty.js", "text/javascript; charset=utf-8"),
     "/fyers/callback": ("fyers-callback.html", "text/html; charset=utf-8"),
     "/vendor/fflate.js": ("vendor/fflate.js", "text/javascript; charset=utf-8"),
 }
@@ -27,6 +29,7 @@ FILES = {
 
 def make_routes(catalog=None, *, hosted=False):
     fyers_stocks = catalog if catalog is not None else FyersStockCatalog()
+    listed_nifty = ListedNifty()
     download_slot = Lock()
     prime_slots = BoundedSemaphore(6)
 
@@ -103,7 +106,7 @@ def make_routes(catalog=None, *, hosted=False):
                 return
             path = urlsplit(self.path).path
             path = path.removesuffix(".py") if hosted else path
-            if path not in {"/api/download", "/api/bulk-plan", "/api/fyers-token"}:
+            if path not in {"/api/download", "/api/bulk-plan", "/api/fyers-token", "/api/nifty-contracts"}:
                 self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
                 return
             try:
@@ -134,13 +137,16 @@ def make_routes(catalog=None, *, hosted=False):
                 return
             is_prime_bulk = provider == "fyers-prime"
             slot = prime_slots if is_prime_bulk else download_slot
-            needs_slot = path != "/api/fyers-token"
+            needs_slot = path == "/api/download"
             if needs_slot and not slot.acquire(blocking=False):
                 self.json(HTTPStatus.CONFLICT, {"error": "A download is already running in this app."})
                 return
             try:
                 if path == "/api/fyers-token":
                     self.json(HTTPStatus.OK, {"access_token": exchange_auth_code(payload)})
+                    return
+                if path == "/api/nifty-contracts":
+                    self.json(HTTPStatus.OK, contract_lookup(payload, listed_nifty))
                     return
                 if is_prime_bulk and payload.get("verifyPrime") is True:
                     check_prime(payload)

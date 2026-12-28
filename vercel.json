@@ -61,6 +61,10 @@
       "destination": "/static/fyers-login.js"
     },
     {
+      "source": "/nifty.js",
+      "destination": "/static/nifty.js"
+    },
+    {
       "source": "/fyers/callback",
       "destination": "/static/fyers-callback.html"
     },
@@ -83,6 +87,10 @@
     {
       "source": "/api/fyers-token",
       "destination": "/api/fyers-token.py"
+    },
+    {
+      "source": "/api/nifty-contracts",
+      "destination": "/api/nifty-contracts.py"
     }
   ]
 }

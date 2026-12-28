@@ -7,6 +7,7 @@ from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
+from itertools import groupby
 from math import ceil
 from threading import Lock
 from time import monotonic
@@ -16,6 +17,7 @@ import certifi
 import requests
 
 from fyers import IST, RESOLUTIONS, BrokerError, FyersRateLimited, fyers_credentials, historical_candles
+from fyers_nifty import archive_start, nifty_contract, read_date, years_ago
 
 
 MASTER_URL = "https://public.fyers.in/sym_details/NSE_CM.csv"
@@ -25,6 +27,7 @@ FYERS_PROVIDERS = {"fyers", "fyers-prime"}
 GROUP_SIZE = {"1minute": 2, "5minute": 4, "30minute": 4, "1day": 4}
 CSV_COLUMNS = ("timestamp_ist", "exchange", "fyers_symbol", "timeframe",
                "open", "high", "low", "close", "volume", "open_interest")
+CONTRACT_COLUMNS = ("expiry", "contract_type", "strike", "option_side")
 SUGGESTED_SYMBOLS = ("SBIN", "RELIANCE", "TCS", "INFY", "HDFCBANK")
 MAX_INSTRUMENTS = 1000
 
@@ -174,7 +177,7 @@ def fyers_period(payload):
     if last >= today:
         latest = today - timedelta(days=1)
         raise ValueError(f"For FYERS bulk, choose an end date of {latest.isoformat()} or earlier (IST).")
-    if payload.get("provider") != "fyers-prime" and interval != "1day":
+    if payload.get("kind") != "nifty" and payload.get("provider") != "fyers-prime" and interval != "1day":
         previous_year = today.year - 1
         day = min(today.day, monthrange(previous_year, today.month)[1])
         earliest = date(previous_year, today.month, day)
@@ -189,6 +192,8 @@ def fyers_period(payload):
 def assemble_fyers_plan(payload, catalog):
     interval, first, last, opening, closing = fyers_period(payload)
     provider = "fyers-prime" if payload.get("provider") == "fyers-prime" else "fyers"
+    if payload.get("kind") == "nifty":
+        return plan_nifty(payload, interval, first, last, opening, closing, provider)
     if provider == "fyers-prime":
         earliest = date(1998, 1, 1) if interval == "1day" else date(2017, 12, 4)
         if first < earliest:
@@ -215,33 +220,107 @@ def assemble_fyers_plan(payload, catalog):
     }
 
 
+def contract_items(entries, limit):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= limit:
+        raise ValueError(f"Choose 1 to {limit:,} NIFTY contracts.")
+    contracts = {}
+    for item in entries:
+        if not isinstance(item, dict) or item.get("exchange") != "NSE":
+            raise ValueError("Choose verified NSE NIFTY contracts.")
+        expiry = read_date(item.get("expiry"), "NIFTY expiry")
+        verified = nifty_contract(item.get("instrument"), expiry)
+        contracts[verified["instrument"]] = verified
+    return list(contracts.values())
+
+
+def contract_start(provider, today, expiry, interval):
+    if expiry < today:
+        return archive_start(provider, today)
+    if provider == "fyers-prime":
+        return date(1998, 1, 1) if interval == "1day" else date(2017, 12, 4)
+    return years_ago(today, 5 if interval == "1day" else 1)
+
+
+def plan_nifty(payload, interval, first, last, opening, closing, provider):
+    today = datetime.now(IST).date()
+    selected = sorted(contract_items(payload.get("instruments"), MAX_INSTRUMENTS),
+                      key=lambda item: item["expiry"])
+    group = group_size(provider, interval)
+    spans = []
+    offset = clipped = expired_calls = calls = 0
+    for day, entries in groupby(selected, key=lambda item: item["expiry"]):
+        count = len(list(entries))
+        expiry = date.fromisoformat(day)
+        start = max(first, contract_start(provider, today, expiry, interval))
+        end = min(last, expiry)
+        if start > end:
+            raise ValueError(f"The requested dates have no available overlap with NIFTY expiry {day}. Adjust the dates or remove that expiry.")
+        if start != first:
+            clipped += count
+        while start <= end:
+            stop = min(end, start + timedelta(days=MAX_SPAN_DAYS - 1))
+            spans.append({
+                "fromDate": start.isoformat(), "toDate": stop.isoformat(),
+                "fromTime": opening.isoformat(), "toTime": closing.isoformat(),
+                "calls": 1, "group": group, "batches": ceil(count / group),
+                "offset": offset, "count": count,
+            })
+            calls += count
+            if expiry < today:
+                expired_calls += count
+            start = stop + timedelta(days=1)
+        offset += count
+    return {
+        "provider": provider, "kind": "nifty", "instruments": selected, "spans": spans,
+        "batches": sum(span["batches"] for span in spans), "calls": calls, "expiredCalls": expired_calls,
+        "clippedContracts": clipped, "interval": interval, "fromDate": first.isoformat(), "toDate": last.isoformat(),
+    }
+
+
 def export_fyers_batch(payload):
     interval, first, last, opening, closing = fyers_period(payload)
     if (last - first).days >= MAX_SPAN_DAYS:
         raise ValueError("Choose up to 100 calendar days per FYERS batch.")
     entries = payload.get("instruments")
-    if not isinstance(entries, list) or not 1 <= len(entries) <= group_size(payload.get("provider"), interval):
+    provider = payload.get("provider", "fyers")
+    limit = group_size(provider, interval)
+    nifty = payload.get("kind") == "nifty"
+    if not isinstance(entries, list) or not 1 <= len(entries) <= limit:
         raise ValueError("Use a batch from the FYERS bulk planner.")
-    codes = []
-    for item in entries:
-        if not isinstance(item, dict) or item.get("exchange") != "NSE":
-            raise ValueError("FYERS bulk downloads support NSE stocks.")
-        code = item.get("instrument")
-        if not isinstance(code, str) or not STOCK_CODE.fullmatch(code) or code in codes:
-            raise ValueError("Use verified FYERS stock codes from the bulk planner.")
-        codes.append(code)
+    if nifty:
+        contracts = contract_items(entries, limit)
+    else:
+        contracts = []
+        codes = set()
+        for item in entries:
+            if not isinstance(item, dict) or item.get("exchange") != "NSE":
+                raise ValueError("FYERS bulk downloads support NSE stocks.")
+            code = item.get("instrument")
+            if not isinstance(code, str) or not STOCK_CODE.fullmatch(code) or code in codes:
+                raise ValueError("Use verified FYERS stock codes from the bulk planner.")
+            codes.add(code)
+            contracts.append({"instrument": code})
 
     app_id, token = fyers_credentials(payload)
     daily = interval == "1day"
     start = datetime.combine(first, time.min if daily else opening)
     end = datetime.combine(last + timedelta(days=1), time.min) if daily else datetime.combine(last, closing)
 
-    def fetch(code):
+    today = datetime.now(IST).date()
+
+    def fetch(contract):
+        code = contract["instrument"]
         symbol = f"NSE:{code}"
+        history_options = {"calendar_dates": True}
+        if nifty:
+            expiry = date.fromisoformat(contract["expiry"])
+            if last > expiry or first < contract_start(provider, today, expiry, interval):
+                raise BrokerError(f"{symbol} is outside the available range for this FYERS plan. Update the job dates.")
+            history_options.update(expired=expiry < today, include_oi=True)
         try:
             with requests.Session() as session:
                 rows = historical_candles(
-                    session, app_id, token, symbol, RESOLUTIONS[interval], start, end, calendar_dates=True,
+                    session, app_id, token, symbol, RESOLUTIONS[interval], start, end, **history_options,
                 )
             bars = {}
             for stamp, values in rows:
@@ -258,13 +337,14 @@ def export_fyers_batch(payload):
             raise BrokerError(f"{symbol}, {interval}, {first} to {last}. {error}") from None
         output = io.StringIO(newline="")
         writer = csv.writer(output)
-        writer.writerow(CSV_COLUMNS)
+        writer.writerow((*CSV_COLUMNS, *CONTRACT_COLUMNS) if nifty else CSV_COLUMNS)
+        metadata = [contract[key] for key in ("expiry", "product", "strike", "side")] if nifty else [None]
         for stamp, values in sorted(bars.items()):
-            writer.writerow((stamp.replace(tzinfo=IST).isoformat(), "NSE", symbol, interval, *values, None))
+            writer.writerow((stamp.replace(tzinfo=IST).isoformat(), "NSE", symbol, interval, *values, *metadata))
         return f"NSE_{code}_{interval}_{first}_{last}.csv", output.getvalue().encode(), len(bars)
 
-    with ThreadPoolExecutor(max_workers=len(codes)) as workers:
-        files = list(workers.map(fetch, codes))
+    with ThreadPoolExecutor(max_workers=len(contracts)) as workers:
+        files = list(workers.map(fetch, contracts))
     candles = sum(count for _, _, count in files)
     empty = sum(count == 0 for _, _, count in files)
     if len(files) == 1:

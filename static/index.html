@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/app.css">
   <script src="/vendor/fflate.js" defer></script>
   <script src="/bulk.js" defer></script>
+  <script src="/nifty.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/fyers-login.js" defer></script>
 </head>
@@ -15,7 +16,7 @@
     <header class="page-header">
       <div class="source"><span aria-hidden="true"></span> FYERS</div>
       <h1>Historical market data</h1>
-      <p>Download NSE stock candles as a ZIP with one CSV per stock.</p>
+      <p>Download NSE stocks, NIFTY futures, and NIFTY options as CSVs in a ZIP.</p>
     </header>
 
     <form id="export" method="post" autocomplete="off">
@@ -28,23 +29,83 @@
               <option value="fyers-prime">FYERS Prime</option>
             </select>
           </label>
-          <div class="instrument-field">
-            <label for="instrument">NSE stocks
-              <textarea id="instrument" rows="2" maxlength="122000" spellcheck="false"
-                        placeholder="SBIN, RELIANCE, INFY" aria-autocomplete="list"
-                        aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
-                        role="combobox"></textarea>
-            </label>
-            <ul id="instruments" role="listbox" aria-label="Stock suggestions" hidden></ul>
-          </div>
-          <div class="instrument-actions">
-            <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
-            <div class="instrument-buttons">
-              <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
-              <button type="button" id="clear-instruments" class="secondary" disabled>Clear all</button>
+          <label for="market-kind">Market
+            <select id="market-kind">
+              <option value="stocks">NSE stocks</option>
+              <option value="nifty">NIFTY futures and options</option>
+            </select>
+          </label>
+          <div id="stock-fields">
+            <div class="instrument-field">
+              <label for="instrument">NSE stocks
+                <textarea id="instrument" rows="2" maxlength="122000" spellcheck="false"
+                          placeholder="SBIN, RELIANCE, INFY" aria-autocomplete="list"
+                          aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
+                          role="combobox"></textarea>
+              </label>
+              <ul id="instruments" role="listbox" aria-label="Stock suggestions" hidden></ul>
             </div>
+            <div class="instrument-actions">
+              <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
+              <div class="instrument-buttons">
+                <button type="button" id="add-instrument" class="secondary" disabled>Add</button>
+                <button type="button" id="clear-instruments" class="secondary" disabled>Clear all</button>
+              </div>
+            </div>
+            <ul id="selected-instruments" aria-label="Stocks added to this download" hidden></ul>
           </div>
-          <ul id="selected-instruments" aria-label="Stocks added to this download" hidden></ul>
+
+          <div id="nifty-fields" hidden>
+            <div class="pair">
+              <label for="nifty-product">Contract
+                <select id="nifty-product">
+                  <option value="futures">NIFTY futures</option>
+                  <option value="options">NIFTY options</option>
+                </select>
+              </label>
+              <label for="nifty-source">Expiries
+                <select id="nifty-source">
+                  <option value="listed">Currently listed</option>
+                  <option value="expired">Expired</option>
+                </select>
+              </label>
+              <label id="nifty-year-label" for="nifty-year" hidden>Expiry year
+                <select id="nifty-year"></select>
+              </label>
+              <label id="nifty-cycle-label" for="nifty-cycle" hidden>Expiry cycle
+                <select id="nifty-cycle">
+                  <option value="">Weekly and monthly</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </label>
+            </div>
+            <div class="nifty-actions">
+              <button type="button" id="nifty-load" class="secondary">Load expiries</button>
+            </div>
+            <label for="nifty-expiry">Expiry date
+              <select id="nifty-expiry" disabled></select>
+            </label>
+            <div id="nifty-option-fields" class="pair" hidden>
+              <label for="nifty-strike">Strike
+                <select id="nifty-strike" disabled></select>
+              </label>
+              <label for="nifty-side">Option side
+                <select id="nifty-side">
+                  <option value="">CE and PE</option>
+                  <option value="CE">CE</option>
+                  <option value="PE">PE</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint" id="nifty-status" role="status">Load expiry dates for your selected contract type.</p>
+            <div class="nifty-actions">
+              <button type="button" id="nifty-add" class="secondary" disabled>Add contracts</button>
+              <button type="button" id="nifty-clear" class="secondary" disabled>Clear contracts</button>
+              <button type="button" id="nifty-expiry-day" class="secondary" disabled>Use expiry day</button>
+            </div>
+            <ul id="nifty-selected" class="selection-list" aria-label="NIFTY contracts added to this download" hidden></ul>
+          </div>
 
           <label for="interval">Candle timeframe
             <select id="interval">

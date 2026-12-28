@@ -10,6 +10,7 @@ import requests
 
 IST = ZoneInfo("Asia/Kolkata")
 HISTORY_URL = "https://api-t1.fyers.in/data/history"
+EXPIRED_HISTORY_URL = "https://api-t1.fyers.in/data/history/fno/expired/historical-data"
 PROFILE_URL = "https://api-t1.fyers.in/api/v3/profile"
 TOKEN_URL = "https://api-t1.fyers.in/api/v3/validate-authcode"
 RESOLUTIONS = {"1minute": "1", "5minute": "5", "30minute": "30", "1day": "D"}
@@ -148,28 +149,49 @@ def exchange_auth_code(payload):
     raise BrokerError(f"FYERS declined the login code{code_note}. Check the App ID and Secret ID, then sign in again.")
 
 
-def historical_candles(session, app_id, token, symbol, resolution, start, end, *, calendar_dates=False):
+def historical_candles(session, app_id, token, symbol, resolution, start, end, *,
+                       calendar_dates=False, include_oi=False, expired=False):
     if calendar_dates:
         range_from = start.date().isoformat()
         range_to = (end - timedelta(microseconds=1)).date().isoformat()
     else:
         range_from = int(start.replace(tzinfo=IST).timestamp())
         range_to = int(end.replace(tzinfo=IST).timestamp()) - 1
-    result = fyers_get(session, HISTORY_URL, app_id, token, params={
-        "symbol": symbol, "resolution": resolution, "date_format": int(calendar_dates),
-        "range_from": range_from, "range_to": range_to,
-        "cont_flag": 0,
-    })
+    params = {"symbol": symbol, "resolution": "1D" if expired and resolution == "D" else resolution,
+              "date_format": int(calendar_dates), "range_from": range_from, "range_to": range_to}
+    if expired:
+        params["include_oi"] = int(include_oi)
+    else:
+        params["cont_flag"] = 0
+        if include_oi:
+            params["oi_flag"] = 1
+    result = fyers_get(session, EXPIRED_HISTORY_URL if expired else HISTORY_URL, app_id, token, params=params)
     try:
         if result.get("s") == "no_data":
             return []
         if result.get("s") != "ok":
             raise BrokerError(rejection_message(200, result, app_id, token))
-        rows = []
-        for stamp, *values in result["candles"]:
-            if type(stamp) is not int or len(values) != 5:
+        if result.get("symbol", symbol) != symbol:
+            raise ValueError
+        oi_index = 6
+        if expired:
+            columns = result["columns"]
+            if columns[:6] != ["timestamp", "open", "high", "low", "close", "volume"]:
                 raise ValueError
-            timestamp = datetime.fromtimestamp(stamp, IST).replace(tzinfo=None)
+            oi_index = columns.index("open_interest") if "open_interest" in columns else None
+        rows = []
+        for candle in result["candles"]:
+            if not isinstance(candle, list) or len(candle) < 6 or type(candle[0]) is not int:
+                raise ValueError
+            if expired and len(candle) != len(columns):
+                raise ValueError
+            if not expired and len(candle) not in ({6, 7} if include_oi else {6}):
+                raise ValueError
+            timestamp = datetime.fromtimestamp(candle[0], IST).replace(tzinfo=None)
+            values = candle[1:6]
+            if include_oi:
+                oi = candle[oi_index] if oi_index is not None and oi_index < len(candle) else None
+                values.append(oi)
             fields = [Decimal(str(value)) if value is not None else None for value in values]
             if any(value is not None and not value.is_finite() for value in fields):
                 raise ValueError

@@ -3,6 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const form = $("export");
 const provider = $("bulk-provider");
+const kind = $("market-kind");
 const instrument = $("instrument");
 const suggestions = $("instruments");
 const lookup = $("lookup");
@@ -23,6 +24,7 @@ function indiaDate(day) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+const today = indiaDate(new Date());
 const yesterday = indiaDate(new Date(Date.now() - 86400000));
 startDate.max = endDate.max = yesterday;
 startDate.value = indiaDate(new Date(Date.now() - 6 * 86400000));
@@ -197,8 +199,11 @@ interval.addEventListener("change", () => {
 });
 
 const prepare = createBulkDownload({
+  kind,
   draft: () => ({
-    instruments: stocksForDownload().map((name) => ({ instrument: name, exchange: "NSE" })),
+    instruments: kind.value === "nifty" ? nifty.contracts()
+      : stocksForDownload().map((name) => ({ instrument: name, exchange: "NSE" })),
+    kind: kind.value,
     interval: interval.value,
     fromDate: startDate.value,
     toDate: endDate.value,
@@ -211,6 +216,17 @@ const prepare = createBulkDownload({
     status.className = state;
   },
 });
+
+const nifty = createNiftyPicker({
+  kind, provider, today, fromDate: startDate, toDate: endDate, yesterday,
+});
+
+kind.addEventListener("change", () => {
+  $("stock-fields").hidden = kind.value === "nifty";
+  $("nifty-fields").hidden = kind.value !== "nifty";
+  closeSuggestions();
+});
+kind.dispatchEvent(new Event("change"));
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
