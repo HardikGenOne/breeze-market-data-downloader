@@ -123,7 +123,7 @@ async function readBulkBatch(response, task, plan, index) {
   return parts;
 }
 
-function createBulkDownload({ draft, today, notify }) {
+function createBulkDownload({ draft, today, notify, canWork = () => true }) {
   const panel = document.getElementById("bulk-panel");
   const summary = document.getElementById("bulk-summary");
   const progress = document.getElementById("bulk-progress");
@@ -203,7 +203,7 @@ function createBulkDownload({ draft, today, notify }) {
   }
 
   async function exclusive(work, { pausable = false } = {}) {
-    if (working) return;
+    if (working || !canWork()) return;
     working = true;
     canPause = pausable;
     stopRequested = false;
@@ -243,7 +243,7 @@ function createBulkDownload({ draft, today, notify }) {
     return plan;
   }
 
-  open.addEventListener("click", () => exclusive(async () => {
+  const prepare = () => exclusive(async () => {
     job = await readState("job");
     if (job) {
       scopeOptions();
@@ -258,7 +258,8 @@ function createBulkDownload({ draft, today, notify }) {
     job = prepared;
     scopeOptions();
     return `Enter your ${broker().name} credentials, then start the batches.`;
-  }));
+  });
+  open.addEventListener("click", prepare);
 
   updateDates.addEventListener("click", () => exclusive(async () => {
     job = await readState("job");
@@ -513,4 +514,5 @@ function createBulkDownload({ draft, today, notify }) {
     loadSavedJob();
   });
   loadSavedJob();
+  return prepare;
 }

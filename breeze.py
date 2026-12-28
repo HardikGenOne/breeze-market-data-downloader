@@ -43,6 +43,35 @@ class Instrument:
         return asdict(self)
 
 
+def search_instruments(instruments, query: str, exchange: str) -> list[dict]:
+    query = " ".join(query.upper().split())
+    if not query:
+        symbols = SUGGESTED_SYMBOLS[exchange]
+        suggested = {}
+        for item in instruments:
+            symbol = item.symbol.upper()
+            if item.exchange == exchange and symbol in symbols:
+                suggested.setdefault(symbol, item)
+        return [suggested[symbol].label() for symbol in symbols if symbol in suggested]
+    query = ALIASES.get(query.replace(" ", ""), query)
+    matches = []
+    for item in instruments:
+        if item.exchange != exchange:
+            continue
+        values = (item.code, item.symbol.upper(), item.name.upper())
+        if query in values:
+            rank = 0
+        elif any(value.startswith(query) for value in values):
+            rank = 1
+        elif any(query in value for value in values):
+            rank = 2
+        else:
+            continue
+        matches.append((rank, len(item.name), item.code, item))
+    matches.sort(key=lambda match: match[:3])
+    return [match[3].label() for match in matches[:10]]
+
+
 def instrument_master(content: bytes) -> list[Instrument]:
     instruments = {}
     with ZipFile(io.BytesIO(content)) as archive:
@@ -141,32 +170,7 @@ class Catalog:
             return contracts
 
     def search(self, query: str, exchange: str) -> list[dict]:
-        query = " ".join(query.upper().split())
-        if not query:
-            symbols = SUGGESTED_SYMBOLS[exchange]
-            suggested = {}
-            for item in self.get():
-                symbol = item.symbol.upper()
-                if item.exchange == exchange and symbol in symbols:
-                    suggested.setdefault(symbol, item)
-            return [suggested[symbol].label() for symbol in symbols if symbol in suggested]
-        query = ALIASES.get(query.replace(" ", ""), query)
-        matches = []
-        for item in self.get():
-            if item.exchange != exchange:
-                continue
-            values = (item.code, item.symbol.upper(), item.name.upper())
-            if query in values:
-                rank = 0
-            elif any(value.startswith(query) for value in values):
-                rank = 1
-            elif any(query in value for value in values):
-                rank = 2
-            else:
-                continue
-            matches.append((rank, len(item.name), item.code, item))
-        matches.sort(key=lambda match: match[:3])
-        return [match[3].label() for match in matches[:10]]
+        return search_instruments(self.get(), query, exchange)
 
     def resolve(self, query: str, exchange: str) -> str:
         value = " ".join(query.upper().split())

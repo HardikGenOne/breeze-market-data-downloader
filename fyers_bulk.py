@@ -7,12 +7,14 @@ from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 from math import ceil
+from threading import Lock
+from time import monotonic
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import certifi
 import requests
 
-from breeze import BrokerError, Instrument
+from breeze import BrokerError, Instrument, search_instruments
 from bulk import exact_instruments
 from fyers import RESOLUTIONS, FyersRateLimited, fyers_credentials, historical_candles
 from history import Download, FIELDS, IST, selection_period
@@ -31,7 +33,28 @@ def group_size(provider, interval):
 
 
 class FyersStockCatalog:
+    def __init__(self):
+        self.lock = Lock()
+        self.instruments = []
+        self.expires = 0
+
     def get(self):
+        with self.lock:
+            if monotonic() >= self.expires:
+                try:
+                    self.instruments = self.load()
+                except BrokerError:
+                    if not self.instruments:
+                        raise
+                    self.expires = monotonic() + 60
+                else:
+                    self.expires = monotonic() + 3600
+            return self.instruments
+
+    def search(self, query):
+        return search_instruments(self.get(), query.strip().upper().removeprefix("NSE:"), "NSE")
+
+    def load(self):
         try:
             response = requests.get(MASTER_URL, timeout=(8, 20), verify=certifi.where(), allow_redirects=False)
             if response.status_code != 200:
@@ -47,7 +70,7 @@ class FyersStockCatalog:
                 return items
         except (requests.RequestException, ValueError, csv.Error):
             pass
-        raise BrokerError("The FYERS NSE stock master is unavailable. Try preparing this job again.")
+        raise BrokerError("The FYERS NSE stock master is unavailable. Try again shortly.")
 
 
 def fyers_period(payload):

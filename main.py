@@ -91,6 +91,19 @@ def make_routes(catalog=None, *, hosted=False):
                 params = parse_qs(url.query)
                 query = params.get("q", [""])[0][:120]
                 exchange = params.get("exchange", ["NSE"])[0]
+                provider = params.get("provider", ["breeze"])[0]
+                if provider in FYERS_PROVIDERS:
+                    if exchange != "NSE":
+                        self.json(HTTPStatus.BAD_REQUEST, {"error": "FYERS downloads support NSE stocks."})
+                        return
+                    try:
+                        self.json(HTTPStatus.OK, fyers_stocks.search(query))
+                    except BrokerError as error:
+                        self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                    return
+                if provider != "breeze":
+                    self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose a supported data source."})
+                    return
                 if exchange not in MASTER_FILES:
                     self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose NSE or BSE."})
                     return
@@ -126,8 +139,14 @@ def make_routes(catalog=None, *, hosted=False):
             except (ValueError, UnicodeError, TimeoutError):
                 self.json(HTTPStatus.BAD_REQUEST, {"error": "Invalid export request."})
                 return
-            provider = payload.get("provider")
+            provider = payload.get("provider", "breeze")
             is_fyers = isinstance(provider, str) and provider in FYERS_PROVIDERS
+            if path in {"/api/download", "/api/bulk-plan"} and not is_fyers and provider != "breeze":
+                self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose a supported data source."})
+                return
+            if path == "/api/download" and is_fyers and payload.get("bulk") is not True:
+                self.json(HTTPStatus.BAD_REQUEST, {"error": "Prepare the FYERS download through its resumable downloader."})
+                return
             if path == "/api/bulk-plan":
                 try:
                     plan = (assemble_fyers_plan(payload, fyers_stocks) if is_fyers

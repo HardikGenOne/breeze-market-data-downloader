@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const form = $("export");
+const dataSource = $("bulk-provider");
 const exchange = $("exchange");
 const instrument = $("instrument");
 const suggestions = $("instruments");
@@ -32,6 +33,7 @@ function indiaDate(day) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 const today = indiaDate(new Date());
+const yesterday = indiaDate(new Date(Date.now() - 86400000));
 startDate.max = endDate.max = today;
 startDate.value = indiaDate(new Date(Date.now() - 6 * 86400000));
 endDate.value = today;
@@ -86,9 +88,9 @@ function entriesForDownload() {
 }
 
 function updateDownloadButton() {
-  if (!submit.disabled) {
-    submit.textContent = entriesForDownload().length > 1 ? "Download ZIP" : "Download CSV";
-  }
+  if (submit.disabled) return;
+  submit.textContent = isFyers(dataSource.value) ? "Prepare FYERS download"
+    : entriesForDownload().length > 1 ? "Download ZIP" : "Download CSV";
 }
 
 function updateGreeksFields() {
@@ -199,6 +201,10 @@ function catalogHint(source, data) {
 }
 
 async function loadContracts() {
+  if (isFyers(dataSource.value)) {
+    lookup.textContent = "FYERS downloads support NSE stocks.";
+    return;
+  }
   const source = expirySource.value;
   if (contractCatalogs.has(source)) {
     lookup.textContent = catalogHint(source, contractCatalogs.get(source));
@@ -212,12 +218,12 @@ async function loadContracts() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     contractCatalogs.set(source, data);
-    if (product.value !== "cash" && expirySource.value === source) {
+    if (!isFyers(dataSource.value) && product.value !== "cash" && expirySource.value === source) {
       showExpiryChoices();
       lookup.textContent = catalogHint(source, data);
     }
   } catch (error) {
-    if (product.value !== "cash" && expirySource.value === source) {
+    if (!isFyers(dataSource.value) && product.value !== "cash" && expirySource.value === source) {
       lookup.textContent = error.message || "Could not load listed contracts. You can enter the expiry manually.";
     }
   } finally {
@@ -261,12 +267,13 @@ strike.addEventListener("input", () => {
 });
 
 function chooseSuggestion(item, token) {
-  const symbol = /[,\r\n]/.test(item.symbol) ? item.code : item.symbol;
+  const fyers = isFyers(dataSource.value);
+  const symbol = fyers || /[,\r\n]/.test(item.symbol) ? item.code : item.symbol;
   const separator = instrument.value[token.start - 1] === "," ? " " : "";
   instrument.setRangeText(separator + symbol, token.start, token.end, "end");
   closeSuggestions();
   updateEditor();
-  lookup.textContent = `${item.name} · Breeze code ${item.code}`;
+  lookup.textContent = fyers ? `${item.name} · NSE:${item.code}` : `${item.name} · Breeze code ${item.code}`;
 }
 
 function showSuggestions(items, token) {
@@ -296,6 +303,11 @@ function scheduleLookup() {
   closeSuggestions();
   updateEditor();
   lookup.textContent = listHint;
+  const provider = dataSource.value;
+  if (isFyers(provider) && (product.value !== "cash" || exchange.value !== "NSE")) {
+    lookup.textContent = "FYERS downloads support NSE stocks.";
+    return;
+  }
   if (document.activeElement !== instrument) return;
 
   const token = activeToken();
@@ -303,7 +315,7 @@ function scheduleLookup() {
   if (!query && !token.start) return;
   const version = searchVersion;
   searchTimer = setTimeout(async () => {
-    const params = new URLSearchParams({ q: query, exchange: exchange.value });
+    const params = new URLSearchParams({ q: query, exchange: exchange.value, provider });
     try {
       const response = await fetch(`/api/instruments?${params}`);
       const result = await response.json();
@@ -311,7 +323,7 @@ function scheduleLookup() {
       if (!response.ok) throw new Error(result.error);
       showSuggestions(result, token);
       if (query && !result.length) {
-        lookup.textContent = "No matches. You can enter a Breeze code directly.";
+        lookup.textContent = isFyers(provider) ? "No matching FYERS stocks." : "No matches. You can enter a Breeze code directly.";
       }
     } catch (error) {
       if (version === searchVersion) {
@@ -395,7 +407,11 @@ function message(text, state = "") {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (submit.disabled) return;
+  if (submit.disabled || dataSource.disabled) return;
+  if (isFyers(dataSource.value)) {
+    await prepareBulkDownload();
+    return;
+  }
   if (product.value !== "cash" && (derivativeDraft || !selected.length)) {
     const error = contractInputError();
     if (error) {
@@ -409,11 +425,12 @@ form.addEventListener("submit", async (event) => {
     instrument.focus();
     return;
   }
-  submit.disabled = true;
+  dataSource.disabled = submit.disabled = true;
   submit.textContent = "Fetching…";
   message("Requesting candles from Breeze. Larger exports may take a few minutes.");
   try {
     const payload = Object.fromEntries(new FormData(form));
+    payload.provider = "breeze";
     payload.instruments = entries;
     if (!includeGreeks.disabled && includeGreeks.checked) {
       payload.includeGreeks = true;
@@ -453,12 +470,12 @@ form.addEventListener("submit", async (event) => {
     message(limit && cash ? "This selection is too large for one request. Choose Bulk download."
       : error.message || "Download failed. Try again.", "error");
   } finally {
-    submit.disabled = false;
+    dataSource.disabled = submit.disabled = false;
     updateDownloadButton();
   }
 });
 
-createBulkDownload({
+const prepareBulkDownload = createBulkDownload({
   draft: () => ({
     instruments: entriesForDownload(),
     interval: interval.value,
@@ -469,7 +486,25 @@ createBulkDownload({
   }),
   today: () => indiaDate(new Date()),
   notify: message,
+  canWork: () => !submit.disabled,
 });
+
+function updateSource() {
+  const fyers = isFyers(dataSource.value);
+  $("market-source").textContent = dataSource.selectedOptions[0].textContent;
+  $("bulk-open").hidden = fyers;
+  submit.formNoValidate = fyers;
+  endDate.max = fyers ? yesterday : today;
+  if (fyers && endDate.value > endDate.max) endDate.value = endDate.max;
+  if (fyers) $("fyers-credentials").open = true;
+  message(fyers ? "FYERS downloads use completed days and can be paused and resumed."
+    : "CSV includes open interest when Breeze supplies it.");
+  scheduleLookup();
+  if (product.value !== "cash") loadContracts();
+}
+
+dataSource.addEventListener("change", updateSource);
+updateSource();
 
 const compare = $("compare");
 const compareFrom = $("compare-from");
@@ -477,7 +512,6 @@ const compareTo = $("compare-to");
 const compareRun = $("compare-run");
 const compareFile = $("compare-file");
 const compareStatus = $("compare-status");
-const yesterday = indiaDate(new Date(Date.now() - 86400000));
 compareFrom.max = compareTo.max = yesterday;
 compareFrom.value = indiaDate(new Date(Date.now() - 7 * 86400000));
 compareTo.value = yesterday;

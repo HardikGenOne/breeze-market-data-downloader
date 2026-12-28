@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Breeze historical data</title>
+  <title>Historical market data downloader</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/vendor/fflate.js" defer></script>
   <script src="/bulk.js" defer></script>
@@ -13,7 +13,7 @@
 <body>
   <main>
     <header class="page-header">
-      <div class="source"><span aria-hidden="true"></span> ICICI Breeze</div>
+      <div class="source"><span aria-hidden="true"></span><strong id="market-source">ICICI Breeze</strong></div>
       <h1>Historical market data</h1>
       <p>Download historical candles as a CSV for one instrument or a ZIP for several.</p>
     </header>
@@ -22,6 +22,13 @@
       <div class="panels">
         <section aria-labelledby="query-heading">
           <h2 id="query-heading">Market data</h2>
+          <label for="bulk-provider">Data source
+            <select id="bulk-provider">
+              <option value="breeze">ICICI Breeze</option>
+              <option value="fyers">FYERS Standard</option>
+              <option value="fyers-prime">FYERS Prime</option>
+            </select>
+          </label>
           <label for="product">Instrument type
             <select id="product">
               <option value="cash">Stocks and spot indices</option>
@@ -189,13 +196,6 @@
       <div class="form-footer">
         <p id="status" role="status" aria-live="polite">CSV includes open interest when Breeze supplies it.</p>
         <div class="download-actions">
-          <label for="bulk-provider">Bulk data source
-            <select id="bulk-provider">
-              <option value="breeze">ICICI Breeze</option>
-              <option value="fyers">FYERS Standard</option>
-              <option value="fyers-prime">FYERS Prime</option>
-            </select>
-          </label>
           <button id="bulk-open" class="secondary" type="button">Bulk download</button>
           <button id="download" type="submit">Download CSV</button>
         </div>

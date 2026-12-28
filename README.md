@@ -22,7 +22,7 @@ The ZIP uses the same CSV columns and IST timestamps as a regular cash export, w
 
 ### FYERS bulk stock downloads
 
-Paste NSE stock names or symbols, choose the timeframe and dates, and select **FYERS Standard** under **Bulk data source** before clicking **Bulk download**. Enter your FYERS App ID and access token in **FYERS credentials**. The FYERS planner checks the stock list against the FYERS NSE symbol master and supports 1-, 5-, and 30-minute and daily candles. Each job can cover up to 366 calendar days. For intraday candles, choose dates within the latest year ending before today in India.
+Select **FYERS Standard** under **Data source**, paste NSE stock names or symbols, and choose the timeframe and dates. Click **Prepare FYERS download**, then **Start batches**. Enter your FYERS App ID and access token in **FYERS credentials**. Search and planning use the FYERS NSE symbol master. Supported timeframes are 1, 5, or 30 minutes and 1 day. Each job can cover up to 366 calendar days. For intraday candles, choose dates within the latest year ending before today in India.
 
 To generate a token on the website, save the exact Redirect URL shown under **FYERS credentials** in your FYERS non-trading app. Enter the App ID and Secret ID, click **Sign in to FYERS**, and complete 2FA in the FYERS tab. The downloader fills the access token for Standard, Prime, and comparisons. If the tabs cannot communicate, the callback page provides a copy button for **Finish sign-in with the callback URL**. The website keeps sign-in credentials only in the open tab. FYERS requires a fresh login after its daily 6:30 a.m. IST expiry. [FYERS authentication guide](https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/)
 
@@ -34,7 +34,7 @@ If a FYERS job has zero saved batches, edit the dates at the top of the page and
 
 ### FYERS Prime multi-year downloads
 
-Select **FYERS Prime** under **Bulk data source**, enter credentials from an active Prime account, and prepare the job. For example, choose **1 minute** with a start date of **2020-01-01** and an end date before today in India. The planner checks the NSE symbol list and divides the range into requests of up to 100 calendar days. The FYERS profile confirms Prime access each time you start or resume. [FYERS historical coverage and rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
+Select **FYERS Prime** under **Data source**, enter credentials from an active Prime account, and click **Prepare FYERS download**. For example, choose **1 minute** with a start date of **2020-01-01** and an end date before today in India. The planner checks the NSE symbol list and divides the range into requests of up to 100 calendar days. The FYERS profile confirms Prime access each time you start or resume. [FYERS historical coverage and rate limits](https://support.fyers.in/portal/en/kb/articles/what-are-the-fyers-api-rate-limits-for-standard-and-prime-plans)
 
 Prime can run up to six HTTP batches in parallel and paces dispatch at about 400 FYERS calls per minute when responses keep up. A rate-limit response pauses the job and records the cooldown. **Pause** stops scheduling fresh requests and lets in-flight batches finish. The downloader keeps compressed batches in a separate browser store. Resume in the same browser profile with a current token. Multi-year jobs need several gigabytes of available browser storage.
 
