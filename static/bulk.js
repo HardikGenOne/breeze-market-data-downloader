@@ -1,19 +1,14 @@
 "use strict";
 
-const BULK_COLUMNS = "timestamp_ist,exchange,breeze_code,timeframe,open,high,low,close,volume,open_interest";
-const FYERS_BULK_COLUMNS = BULK_COLUMNS.replace("breeze_code", "fyers_symbol");
+const BULK_COLUMNS = "timestamp_ist,exchange,fyers_symbol,timeframe,open,high,low,close,volume,open_interest";
+// Preserve the lock shared with FYERS jobs in tabs opened before this release.
 const BULK_LOCK = "breeze-bulk-export";
 const BULK_SOURCES = {
-  breeze: { name: "Breeze", budget: 5000, spacing: 750, parallel: 1, zipGroup: 50 },
   fyers: { name: "FYERS Standard", budget: 5000, spacing: 1350, parallel: 1, zipGroup: 50 },
   "fyers-prime": { name: "FYERS Prime", budget: 500000, spacing: 150, parallel: 6, zipGroup: 25 },
 };
 
-function isFyers(source) {
-  return source === "fyers" || source === "fyers-prime";
-}
-
-function openBulkDatabase(provider = "breeze") {
+function openBulkDatabase(provider) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(`${provider}-bulk-downloads`, 1);
     request.onupgradeneeded = () => {
@@ -43,8 +38,7 @@ function bulkTask(plan, index) {
       const start = index * span.group;
       const instruments = plan.instruments.slice(start, start + span.group);
       const { fromDate, toDate, fromTime, toTime } = span;
-      const signIn = isFyers(plan.provider) ? 0 : 1;
-      return { span: { fromDate, toDate, fromTime, toTime }, instruments, calls: span.calls * instruments.length + signIn };
+      return { span: { fromDate, toDate, fromTime, toTime }, instruments, calls: span.calls * instruments.length };
     }
     index -= span.batches;
   }
@@ -60,12 +54,11 @@ async function responseError(response) {
   return error;
 }
 
-function parseBulkCsv(bytes, entry, span, interval, batch, provider) {
+function parseBulkCsv(bytes, entry, span, interval, batch) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const headerEnd = text.indexOf("\n");
-  const expectedColumns = isFyers(provider) ? FYERS_BULK_COLUMNS : BULK_COLUMNS;
-  const expectedSymbol = isFyers(provider) ? `${entry.exchange}:${entry.instrument}` : entry.instrument;
-  if (headerEnd === -1 || text.slice(0, headerEnd).trimEnd() !== expectedColumns) {
+  const expectedSymbol = `${entry.exchange}:${entry.instrument}`;
+  if (headerEnd === -1 || text.slice(0, headerEnd).trimEnd() !== BULK_COLUMNS) {
     throw new Error("The batch returned an unexpected CSV format.");
   }
   let first = "";
@@ -106,7 +99,7 @@ async function readBulkBatch(response, task, plan, index) {
     if (!(file instanceof Uint8Array)) {
       throw new Error(`The batch is missing ${entry.exchange} ${entry.instrument}.`);
     }
-    return parseBulkCsv(file, entry, task.span, plan.interval, index, plan.provider);
+    return parseBulkCsv(file, entry, task.span, plan.interval, index);
   });
   const count = parts.reduce((sum, part) => sum + part.count, 0);
   if (Object.keys(files).length !== parts.length || String(count) !== response.headers.get("X-Candle-Count")) {
@@ -123,7 +116,7 @@ async function readBulkBatch(response, task, plan, index) {
   return parts;
 }
 
-function createBulkDownload({ draft, today, notify, canWork = () => true }) {
+function createBulkDownload({ draft, today, notify }) {
   const panel = document.getElementById("bulk-panel");
   const summary = document.getElementById("bulk-summary");
   const progress = document.getElementById("bulk-progress");
@@ -164,7 +157,7 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     provider.disabled = open.disabled = working;
     panel.hidden = !job && !working && !note;
     start.disabled = working || !job || job.next >= job.plan.batches;
-    updateDates.hidden = job?.next !== 0 || !isFyers(job.plan.provider);
+    updateDates.hidden = job?.next !== 0;
     updateDates.disabled = working;
     pause.disabled = !canPause || stopRequested || !job;
     save.disabled = working || !job?.next;
@@ -177,7 +170,7 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
       const { plan } = job;
       summary.textContent = [
         `${display.format(plan.instruments.length)} ${plan.instruments.length === 1 ? "instrument" : "instruments"} · ${plan.interval} · ${plan.fromDate} to ${plan.toDate}.`,
-        `About ${display.format(plan.calls)} ${broker().name} calls${isFyers(plan.provider) ? "" : " including sign-ins"}.`,
+        `About ${display.format(plan.calls)} ${broker().name} calls.`,
         plan.calls > broker().budget ? "Expect to resume on later days." : "",
         plan.provider === "fyers-prime" ? "ZIPs contain up to 25 stocks each." : "",
       ].join(" ").trim();
@@ -203,7 +196,7 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
   }
 
   async function exclusive(work, { pausable = false } = {}) {
-    if (working || !canWork()) return;
+    if (working) return;
     working = true;
     canPause = pausable;
     stopRequested = false;
@@ -237,7 +230,7 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     });
     if (!response.ok) throw await responseError(response);
     const plan = await response.json();
-    if ((plan.provider ?? "breeze") !== provider.value) {
+    if (plan.provider !== provider.value) {
       throw new Error("The requested bulk data source is unavailable. Refresh the page and try again.");
     }
     return plan;
@@ -247,11 +240,11 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     job = await readState("job");
     if (job) {
       scopeOptions();
-      return job.next === 0 && isFyers(job.plan.provider) ? "Use Update dates to apply the dates above to this saved job."
+      return job.next === 0 ? "Use Update dates to apply the dates above to this saved job."
         : "Resume or clear the saved job below.";
     }
     const payload = draft();
-    if (!payload.instruments.length) throw new Error("Paste the stock or index list first.");
+    if (!payload.instruments.length) throw new Error("Paste the NSE stock list first.");
     const plan = await requestPlan(payload);
     const prepared = { plan, next: 0, tails: {} };
     await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(prepared, "job"));
@@ -259,11 +252,10 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     scopeOptions();
     return `Enter your ${broker().name} credentials, then start the batches.`;
   });
-  open.addEventListener("click", prepare);
 
   updateDates.addEventListener("click", () => exclusive(async () => {
     job = await readState("job");
-    if (job?.next !== 0 || !isFyers(job.plan.provider)) {
+    if (job?.next !== 0) {
       return "Dates can be updated before any FYERS batches are saved.";
     }
     const previous = job.plan;
@@ -335,17 +327,14 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     job = await readState("job");
     if (!job) return "Prepare a bulk job first.";
     const plan = job.plan;
-    const source = plan.provider ?? "breeze";
+    const source = plan.provider;
     const settings = BULK_SOURCES[source];
-    const credentials = isFyers(source) ? {
+    const credentials = {
       fyersAppId: document.getElementById("fyers-app").value.trim(),
       fyersAccessToken: document.getElementById("fyers-token").value.trim(),
-    } : {
-      appKey: document.getElementById("appKey").value.trim(),
-      loginToken: document.getElementById("loginToken").value.trim(),
     };
     if (Object.values(credentials).some((value) => !value)) {
-      if (isFyers(source)) document.getElementById("fyers-credentials").open = true;
+      document.getElementById(credentials.fyersAppId ? "fyers-token" : "fyers-app").focus();
       return `Enter your ${settings.name} credentials to continue.`;
     }
     discardPreparedFile();
@@ -445,8 +434,7 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
       if (bytes > 1_000_000_000) throw new Error("ZIP is too large for the browser. Choose a smaller instrument group.");
       chunks.push(chunk);
     });
-    const columns = isFyers(plan.provider) ? FYERS_BULK_COLUMNS : BULK_COLUMNS;
-    const header = new TextEncoder().encode(columns + "\r\n");
+    const header = new TextEncoder().encode(BULK_COLUMNS + "\r\n");
     for (const entry of selection) {
       const key = `${entry.exchange}_${entry.instrument}`;
       const records = await bulkTransaction(await database(), ["parts"], "readonly",
@@ -471,7 +459,7 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     if (!files) return "No saved files in that instrument group.";
     const partial = job.next < plan.batches ? "_partial" : "";
     const group = offset === null ? "" : `_instruments_${offset + 1}-${offset + selection.length}`;
-    fileLink.download = `${plan.provider ?? "breeze"}_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
+    fileLink.download = `${plan.provider}_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
     fileLink.href = URL.createObjectURL(new Blob(chunks, { type: "application/zip" }));
     fileLink.hidden = false;
     const emptyNote = empty ? ` ${display.format(empty)} contain only the CSV header.` : "";
@@ -508,7 +496,6 @@ function createBulkDownload({ draft, today, notify, canWork = () => true }) {
     if (working) return;
     job = null;
     discardPreparedFile();
-    if (isFyers(provider.value)) document.getElementById("fyers-credentials").open = true;
     scopeOptions();
     redraw();
     loadSavedJob();

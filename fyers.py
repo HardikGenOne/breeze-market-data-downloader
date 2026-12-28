@@ -3,14 +3,12 @@
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 import certifi
 import requests
 
-from breeze import BrokerError
-from history import IST
-
-
+IST = ZoneInfo("Asia/Kolkata")
 HISTORY_URL = "https://api-t1.fyers.in/data/history"
 PROFILE_URL = "https://api-t1.fyers.in/api/v3/profile"
 TOKEN_URL = "https://api-t1.fyers.in/api/v3/validate-authcode"
@@ -22,6 +20,10 @@ AUTH_ERRORS = {
     "-17": "FYERS says the access token is invalid or expired (-17). Sign in again and generate a new token.",
     "-352": "FYERS rejected the App ID (-352). Copy the full App ID from your FYERS non-trading app.",
 }
+
+
+class BrokerError(RuntimeError):
+    pass
 
 
 class FyersRateLimited(BrokerError):
@@ -80,7 +82,7 @@ def fyers_get(session, url, app_id, token, *, params=None):
             timeout=(8, 25), verify=certifi.where(), allow_redirects=False,
         )
     except requests.Timeout:
-        raise BrokerError("FYERS timed out. Try the comparison again.") from None
+        raise BrokerError("FYERS timed out. Try the request again.") from None
     except requests.RequestException:
         raise BrokerError("Could not connect to FYERS over HTTPS.") from None
     status = response.status_code

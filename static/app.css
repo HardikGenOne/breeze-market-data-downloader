@@ -30,12 +30,8 @@ input, select, textarea {
 textarea { display: block; resize: vertical; line-height: 1.45; }
 input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2px solid #3f6cd6; outline-offset: 2px; }
 input::placeholder, textarea::placeholder { color: #66748a; opacity: 1; }
-.instrument-row, .pair { display: grid; gap: 12px; }
-.instrument-row { grid-template-columns: minmax(0, 1fr) 84px; align-items: end; }
-.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pair { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 [hidden] { display: none !important; }
-#cash-fields, #contract-fields, #contract-fields > .pair + label,
-#manual-expiry-field, #option-fields, .contract-note, .greek-rates { margin-top: 12px; }
 .instrument-actions {
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px; margin: 8px 0 14px;
@@ -43,7 +39,7 @@ input::placeholder, textarea::placeholder { color: #66748a; opacity: 1; }
 .instrument-buttons { display: flex; flex: none; gap: 8px; }
 .hint { font-size: .83rem; }
 .lookup { min-height: 1.15em; }
-.instrument-field { position: relative; min-width: 0; }
+.instrument-field { position: relative; min-width: 0; margin-top: 16px; }
 #instruments {
   position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 1;
   list-style: none; padding: 4px; margin: 0; max-height: 235px; overflow: auto;
@@ -71,14 +67,12 @@ section > label + label, section > label + .pair, section > label + .hint { marg
 fieldset { border: 0; padding: 0; margin: 18px 0 0; min-inline-size: 0; }
 legend { padding: 0; margin-bottom: 7px; font-weight: 650; font-size: .86rem; }
 legend span { padding-left: 5px; color: var(--muted); font-weight: 500; }
-.checkline { display: flex; align-items: center; gap: 7px; margin: 4px 0; }
-.checkline input { width: 17px; height: 17px; min-height: 0; margin: 0; accent-color: var(--accent); }
 a { display: inline-block; margin-top: 12px; color: var(--accent); text-underline-offset: 3px; font-size: .87rem; }
 .form-footer {
   border-top: 1px solid var(--border); padding: 16px clamp(18px, 4vw, 35px);
   display: flex; justify-content: space-between; align-items: center; gap: 14px;
 }
-.download-actions, .bulk-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.bulk-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 #bulk-panel { border-top: 1px solid var(--border); background: #fbfcfe; }
 #bulk-panel h2 { margin-bottom: 7px; }
 #bulk-summary, #bulk-status { margin: 7px 0; }
@@ -86,7 +80,6 @@ a { display: inline-block; margin-top: 12px; color: var(--accent); text-underlin
 .bulk-actions { margin-top: 12px; }
 #status { font-size: .86rem; }
 #status.error { color: #a12b27; }
-#status.success { color: #146047; }
 button {
   min-height: 43px; border-radius: 7px; padding: 10px 18px; border: 0;
   background: var(--accent); color: #fff; font: inherit; font-weight: 650;
@@ -102,26 +95,13 @@ button:disabled { opacity: .65; cursor: progress; }
   background: transparent; color: #244176; line-height: 1;
 }
 #selected-instruments button:hover:enabled { background: #e0e8f8; }
-.comparison { margin-top: 16px; }
-.comparison summary { cursor: pointer; font-weight: 650; padding: 10px 0; }
-#fyers-credentials { border-top: 1px solid var(--border); margin-top: 18px; }
 #fyers-credentials summary { cursor: pointer; font-weight: 650; padding: 12px 0; }
-#fyers-credentials label + label { margin-top: 12px; }
 #fyers-credentials button, #fyers-credentials .hint, #fyers-credentials details, label[for="fyers-token"] { margin-top: 10px; }
 #fyers-redirect { display: block; overflow-wrap: anywhere; }
 #fyers-login-status:empty { display: none; }
-#compare { display: grid; gap: 14px; padding: clamp(18px, 4vw, 35px); }
-#compare a { margin-top: 0; }
-#compare .download-actions { align-items: center; gap: 14px; }
 @media (max-width: 650px) {
   .panels { grid-template-columns: 1fr; }
   section + section { border-left: 0; border-top: 1px solid var(--border); }
   .form-footer { flex-wrap: wrap; }
-  .download-actions { width: 100%; }
   .form-footer button { width: 100%; }
-}
-
-@media (max-width: 385px) {
-  .instrument-row { grid-template-columns: minmax(0, 1fr) 76px; gap: 6px; }
-  #compare .pair { grid-template-columns: 1fr; }
 }

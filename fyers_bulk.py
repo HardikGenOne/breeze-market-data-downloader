@@ -5,6 +5,7 @@ import io
 import re
 from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from math import ceil
 from threading import Lock
@@ -14,10 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import certifi
 import requests
 
-from breeze import BrokerError, Instrument, search_instruments
-from bulk import exact_instruments
-from fyers import RESOLUTIONS, FyersRateLimited, fyers_credentials, historical_candles
-from history import Download, FIELDS, IST, selection_period
+from fyers import IST, RESOLUTIONS, BrokerError, FyersRateLimited, fyers_credentials, historical_candles
 
 
 MASTER_URL = "https://public.fyers.in/sym_details/NSE_CM.csv"
@@ -25,7 +23,28 @@ STOCK_CODE = re.compile(r"[A-Z0-9][A-Z0-9.&_-]{0,29}-(?:EQ|BE|BZ|SM|ST)")
 MAX_SPAN_DAYS = 100
 FYERS_PROVIDERS = {"fyers", "fyers-prime"}
 GROUP_SIZE = {"1minute": 2, "5minute": 4, "30minute": 4, "1day": 4}
-CSV_COLUMNS = ("timestamp_ist", "exchange", "fyers_symbol", "timeframe", *FIELDS)
+CSV_COLUMNS = ("timestamp_ist", "exchange", "fyers_symbol", "timeframe",
+               "open", "high", "low", "close", "volume", "open_interest")
+SUGGESTED_SYMBOLS = ("SBIN", "RELIANCE", "TCS", "INFY", "HDFCBANK")
+MAX_INSTRUMENTS = 1000
+
+
+@dataclass(frozen=True)
+class Instrument:
+    exchange: str
+    code: str
+    symbol: str
+    name: str
+
+
+@dataclass(frozen=True)
+class Download:
+    filename: str
+    content: bytes
+    content_type: str
+    candles: int
+    instruments: int
+    empty: int
 
 
 def group_size(provider, interval):
@@ -52,7 +71,28 @@ class FyersStockCatalog:
             return self.instruments
 
     def search(self, query):
-        return search_instruments(self.get(), query.strip().upper().removeprefix("NSE:"), "NSE")
+        query = " ".join(query.upper().split()).removeprefix("NSE:")
+        instruments = self.get()
+        if not query:
+            suggested = {}
+            for item in instruments:
+                if item.symbol in SUGGESTED_SYMBOLS and item.code.endswith("-EQ"):
+                    suggested.setdefault(item.symbol, item)
+            return [asdict(suggested[symbol]) for symbol in SUGGESTED_SYMBOLS if symbol in suggested]
+        matches = []
+        for item in instruments:
+            values = (item.code, item.symbol.upper(), item.name.upper())
+            if query in values:
+                rank = 0
+            elif any(value.startswith(query) for value in values):
+                rank = 1
+            elif any(query in value for value in values):
+                rank = 2
+            else:
+                continue
+            matches.append((rank, len(item.name), item.code, item))
+        matches.sort(key=lambda match: match[:3])
+        return [asdict(match[3]) for match in matches[:10]]
 
     def load(self):
         try:
@@ -73,17 +113,71 @@ class FyersStockCatalog:
         raise BrokerError("The FYERS NSE stock master is unavailable. Try again shortly.")
 
 
+def exact_instruments(payload, catalog):
+    entries = payload.get("instruments")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Enter at least one NSE stock.")
+    if len(entries) > MAX_INSTRUMENTS:
+        raise ValueError(f"Use up to {MAX_INSTRUMENTS:,} entries per export.")
+    candidates = {}
+    for item in catalog.get():
+        for rank, value in enumerate((item.code, item.symbol, item.name)):
+            value = " ".join(value.upper().split())
+            previous = candidates.get(value)
+            if previous is None or rank < previous[0]:
+                candidates[value] = (rank, {item.code})
+            elif rank == previous[0]:
+                previous[1].add(item.code)
+    resolved = {}
+    missing = []
+    ambiguous = []
+    for item in entries:
+        if not isinstance(item, dict) or item.get("exchange") != "NSE" or item.get("product", "cash") != "cash":
+            raise ValueError("FYERS downloads support NSE stocks.")
+        label = item.get("instrument")
+        if not isinstance(label, str) or not label.strip() or len(label) > 120:
+            raise ValueError("Enter valid NSE stock names or symbols.")
+        value = " ".join(label.upper().split()).removeprefix("NSE:")
+        match = candidates.get(value)
+        if match and len(match[1]) == 1:
+            code, = match[1]
+            resolved[code] = {"exchange": "NSE", "instrument": code}
+        elif match:
+            ambiguous.append(label)
+        else:
+            missing.append(label)
+    if ambiguous:
+        raise ValueError(f"Use exact FYERS codes for {len(ambiguous)} ambiguous entries: {', '.join(ambiguous[:8])}.")
+    if missing:
+        raise ValueError(f"Correct {len(missing)} unrecognized entries before starting: {', '.join(missing[:8])}.")
+    return list(resolved.values())
+
+
 def fyers_period(payload):
-    interval, first, last, opening, closing, now = selection_period(payload)
-    if interval not in GROUP_SIZE:
+    interval = payload.get("interval")
+    if not isinstance(interval, str) or interval not in GROUP_SIZE:
         raise ValueError("FYERS bulk supports 1, 5, or 30 minutes, or 1 day.")
-    if last >= now.date():
-        latest = now.date() - timedelta(days=1)
+    try:
+        first = date.fromisoformat(payload.get("fromDate"))
+        last = date.fromisoformat(payload.get("toDate"))
+        opening, closing = time(9, 15), time(15, 30)
+        if interval != "1day":
+            opening = time.fromisoformat(payload.get("fromTime"))
+            closing = time.fromisoformat(payload.get("toTime"))
+            if opening.tzinfo is not None or closing.tzinfo is not None or opening >= closing:
+                raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Enter valid dates and an end time after the start time.") from None
+    if first > last or first.year < 1900:
+        raise ValueError("Choose an ordered date range from 1900 onward.")
+    today = datetime.now(IST).date()
+    if last >= today:
+        latest = today - timedelta(days=1)
         raise ValueError(f"For FYERS bulk, choose an end date of {latest.isoformat()} or earlier (IST).")
     if payload.get("provider") != "fyers-prime" and interval != "1day":
-        previous_year = now.year - 1
-        day = min(now.day, monthrange(previous_year, now.month)[1])
-        earliest = date(previous_year, now.month, day)
+        previous_year = today.year - 1
+        day = min(today.day, monthrange(previous_year, today.month)[1])
+        earliest = date(previous_year, today.month, day)
         if first < earliest:
             raise ValueError(f"FYERS Standard only provides the latest year of intraday history. "
                              f"Choose a start date of {earliest.isoformat()} or later.")
@@ -101,7 +195,7 @@ def assemble_fyers_plan(payload, catalog):
             raise ValueError(f"Choose a FYERS Prime start date of {earliest.isoformat()} or later for this timeframe.")
     elif (last - first).days >= 366:
         raise ValueError("Choose up to 366 calendar days per FYERS bulk job.")
-    selected = exact_instruments(payload, catalog, exchanges={"NSE"}, code_label="FYERS")
+    selected = exact_instruments(payload, catalog)
     group = group_size(provider, interval)
     batches = ceil(len(selected) / group)
     spans = []

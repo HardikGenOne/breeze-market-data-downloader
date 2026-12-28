@@ -73,20 +73,12 @@
       "destination": "/api/instruments.py"
     },
     {
-      "source": "/api/contracts",
-      "destination": "/api/contracts.py"
-    },
-    {
       "source": "/api/download",
       "destination": "/api/download.py"
     },
     {
       "source": "/api/bulk-plan",
       "destination": "/api/bulk-plan.py"
-    },
-    {
-      "source": "/api/compare",
-      "destination": "/api/compare.py"
     },
     {
       "source": "/api/fyers-token",

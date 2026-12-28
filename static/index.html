@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Historical market data downloader</title>
+  <title>FYERS historical market data</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/vendor/fflate.js" defer></script>
   <script src="/bulk.js" defer></script>
@@ -13,85 +13,29 @@
 <body>
   <main>
     <header class="page-header">
-      <div class="source"><span aria-hidden="true"></span><strong id="market-source">ICICI Breeze</strong></div>
+      <div class="source"><span aria-hidden="true"></span> FYERS</div>
       <h1>Historical market data</h1>
-      <p>Download historical candles as a CSV for one instrument or a ZIP for several.</p>
+      <p>Download NSE stock candles as a ZIP with one CSV per stock.</p>
     </header>
 
-    <form id="export" autocomplete="off">
+    <form id="export" method="post" autocomplete="off">
       <div class="panels">
         <section aria-labelledby="query-heading">
           <h2 id="query-heading">Market data</h2>
-          <label for="bulk-provider">Data source
+          <label for="bulk-provider">FYERS plan
             <select id="bulk-provider">
-              <option value="breeze">ICICI Breeze</option>
               <option value="fyers">FYERS Standard</option>
               <option value="fyers-prime">FYERS Prime</option>
             </select>
           </label>
-          <label for="product">Instrument type
-            <select id="product">
-              <option value="cash">Stocks and spot indices</option>
-              <option value="futures">NIFTY futures</option>
-              <option value="options">NIFTY options</option>
-            </select>
-          </label>
-          <div class="instrument-row" id="cash-fields">
-            <div class="instrument-field">
-              <label for="instrument">Stocks or indices
-                <textarea id="instrument" rows="2" maxlength="122000" spellcheck="false"
-                          placeholder="SBIN, Reliance, NIFTY 50" aria-autocomplete="list"
-                          aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
-                          role="combobox"></textarea>
-              </label>
-              <ul id="instruments" role="listbox" aria-label="Instrument suggestions" hidden></ul>
-            </div>
-            <label for="exchange">Exchange
-              <select id="exchange">
-                <option>NSE</option>
-                <option>BSE</option>
-              </select>
+          <div class="instrument-field">
+            <label for="instrument">NSE stocks
+              <textarea id="instrument" rows="2" maxlength="122000" spellcheck="false"
+                        placeholder="SBIN, RELIANCE, INFY" aria-autocomplete="list"
+                        aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
+                        role="combobox"></textarea>
             </label>
-          </div>
-          <div id="contract-fields" hidden>
-            <div class="pair">
-              <label for="expiry-source">Contract list
-                <select id="expiry-source">
-                  <option value="listed">Currently listed</option>
-                  <option value="historical">Past 6 months</option>
-                </select>
-              </label>
-              <label for="expiry-cycle" id="expiry-cycle-field" hidden>Expiry frequency
-                <select id="expiry-cycle">
-                  <option value="weekly">Weekly</option>
-                  <option value="monthly">Monthly</option>
-                </select>
-              </label>
-            </div>
-            <label for="expiry">NIFTY expiry
-              <select id="expiry">
-                <option value="">Choose expiry</option>
-                <option value="manual">Enter an expiry date</option>
-              </select>
-            </label>
-            <label for="manual-expiry" id="manual-expiry-field" hidden>Expiry date
-              <input type="date" id="manual-expiry">
-            </label>
-            <div class="pair" id="option-fields" hidden>
-              <label for="option-side">Option type
-                <select id="option-side">
-                  <option value="">Choose CE or PE</option>
-                  <option value="CE">CE · Call</option>
-                  <option value="PE">PE · Put</option>
-                </select>
-              </label>
-              <label for="strike">Strike price
-                <input id="strike" type="text" inputmode="decimal" list="strike-list"
-                       maxlength="13" placeholder="e.g. 25000">
-                <datalist id="strike-list"></datalist>
-              </label>
-            </div>
-            <p class="hint contract-note">Use a manual expiry for an expired contract. Downloads skip dates after expiry.</p>
+            <ul id="instruments" role="listbox" aria-label="Stock suggestions" hidden></ul>
           </div>
           <div class="instrument-actions">
             <p class="hint lookup" id="lookup" aria-live="polite">Paste a list separated by commas or new lines.</p>
@@ -100,78 +44,50 @@
               <button type="button" id="clear-instruments" class="secondary" disabled>Clear all</button>
             </div>
           </div>
-          <ul id="selected-instruments" aria-label="Instruments added to this download" hidden></ul>
+          <ul id="selected-instruments" aria-label="Stocks added to this download" hidden></ul>
 
           <label for="interval">Candle timeframe
-            <select id="interval" name="interval">
-              <option value="1second">1 second</option>
+            <select id="interval">
               <option value="1minute">1 minute</option>
               <option value="5minute" selected>5 minutes</option>
               <option value="30minute">30 minutes</option>
               <option value="1day">1 day</option>
             </select>
           </label>
-
           <div class="pair">
-            <label for="fromDate">Start date <input type="date" id="fromDate" name="fromDate" required></label>
-            <label for="toDate">End date <input type="date" id="toDate" name="toDate" required></label>
+            <label for="fromDate">Start date <input type="date" id="fromDate" required></label>
+            <label for="toDate">End date <input type="date" id="toDate" required></label>
           </div>
           <fieldset id="hours">
             <legend>Daily time window <span>IST</span></legend>
             <div class="pair">
-              <label for="fromTime">From <input type="time" id="fromTime" name="fromTime" value="09:15" required></label>
-              <label for="toTime">Until <input type="time" id="toTime" name="toTime" value="15:30" required></label>
-            </div>
-          </fieldset>
-          <fieldset id="greeks-fields" hidden>
-            <legend>Option Greeks</legend>
-            <label class="checkline" for="include-greeks">
-              <input type="checkbox" id="include-greeks"> Include delta, gamma, vega and theta
-            </label>
-            <p id="greeks-hint" class="hint">Calculated from matching intraday NIFTY spot and option closes. Unusable rows are flagged in the CSV.</p>
-            <div class="pair greek-rates" id="greeks-rates" hidden>
-              <label for="risk-free-rate">Annual risk-free rate (%)
-                <input type="number" id="risk-free-rate" min="-20" max="100" step="any" placeholder="Enter rate">
-              </label>
-              <label for="dividend-yield">Annual dividend yield (%)
-                <input type="number" id="dividend-yield" min="0" max="100" step="any" placeholder="Enter yield">
-              </label>
+              <label for="fromTime">From <input type="time" id="fromTime" value="09:15" required></label>
+              <label for="toTime">Until <input type="time" id="toTime" value="15:30" required></label>
             </div>
           </fieldset>
         </section>
 
-        <section aria-labelledby="auth-heading">
-          <h2 id="auth-heading">Breeze credentials</h2>
-          <label for="appKey">App key
-            <input id="appKey" name="appKey" type="password" required maxlength="512" placeholder="Enter your Breeze app key" spellcheck="false">
+        <section id="fyers-credentials" aria-labelledby="auth-heading">
+          <h2 id="auth-heading">FYERS credentials</h2>
+          <label for="fyers-app">FYERS App ID (API key)
+            <input id="fyers-app" maxlength="128" spellcheck="false">
           </label>
-          <label for="loginToken">API session token
-            <input id="loginToken" name="loginToken" type="password" required maxlength="512" placeholder="Enter your login session token" spellcheck="false">
+          <label for="fyers-secret">FYERS Secret ID (API secret)
+            <input id="fyers-secret" type="password" maxlength="512" autocomplete="off">
           </label>
-          <p class="hint">Use the API session token from your Breeze login redirect. The app does not save your credentials.</p>
-          <a href="https://api.icicidirect.com/" target="_blank" rel="noopener noreferrer">Open ICICI Breeze ↗</a>
-          <details id="fyers-credentials">
-            <summary>FYERS credentials</summary>
-            <label for="fyers-app">FYERS App ID (API key)
-              <input id="fyers-app" maxlength="128" spellcheck="false">
+          <button id="fyers-login" type="button" class="secondary">Sign in to FYERS</button>
+          <p class="hint">Set this exact Redirect URL in your FYERS API Dashboard <code id="fyers-redirect"></code></p>
+          <p id="fyers-login-status" class="hint" role="status" aria-live="polite"></p>
+          <details id="fyers-login-manual" hidden>
+            <summary>Finish sign-in with the callback URL</summary>
+            <label for="fyers-callback-url">Callback URL
+              <input id="fyers-callback-url" type="password" autocomplete="off" maxlength="8192">
             </label>
-            <label for="fyers-secret">FYERS Secret ID (API secret)
-              <input id="fyers-secret" type="password" maxlength="512" autocomplete="off">
-            </label>
-            <button id="fyers-login" type="button" class="secondary">Sign in to FYERS</button>
-            <p class="hint">Set this exact Redirect URL in your FYERS API Dashboard <code id="fyers-redirect"></code></p>
-            <p id="fyers-login-status" class="hint" role="status" aria-live="polite"></p>
-            <details id="fyers-login-manual" hidden>
-              <summary>Finish sign-in with the callback URL</summary>
-              <label for="fyers-callback-url">Callback URL
-                <input id="fyers-callback-url" type="password" autocomplete="off" maxlength="8192">
-              </label>
-              <button id="fyers-finish-login" type="button" class="secondary">Finish sign-in</button>
-            </details>
-            <label for="fyers-token">FYERS access token
-              <input id="fyers-token" type="password" maxlength="4096" placeholder="Filled after sign-in, or paste a token">
-            </label>
+            <button id="fyers-finish-login" type="button" class="secondary">Finish sign-in</button>
           </details>
+          <label for="fyers-token">FYERS access token
+            <input id="fyers-token" type="password" maxlength="4096" placeholder="Filled after sign-in, or paste a token">
+          </label>
         </section>
       </div>
 
@@ -194,41 +110,10 @@
         <a id="bulk-file" hidden>Download ZIP file</a>
       </section>
       <div class="form-footer">
-        <p id="status" role="status" aria-live="polite">CSV includes open interest when Breeze supplies it.</p>
-        <div class="download-actions">
-          <button id="bulk-open" class="secondary" type="button">Bulk download</button>
-          <button id="download" type="submit">Download CSV</button>
-        </div>
+        <p id="status" role="status" aria-live="polite">Choose completed trading dates in IST.</p>
+        <button id="bulk-open" type="submit">Prepare FYERS download</button>
       </div>
     </form>
-    <details class="comparison">
-      <summary>Compare FYERS and Breeze</summary>
-      <form id="compare" method="post" action="/api/compare" autocomplete="off" aria-label="Compare FYERS and Breeze">
-        <p class="hint">Compare one NSE stock or NIFTY 50 over up to seven completed calendar days. Enter both sets of credentials above.</p>
-        <div class="pair">
-          <label for="compare-symbol">NSE symbol
-            <input id="compare-symbol" name="symbol" maxlength="30" placeholder="SBIN or NIFTY 50" required>
-          </label>
-          <label for="compare-interval">Candle timeframe
-            <select id="compare-interval" name="interval">
-              <option value="1minute">1 minute</option>
-              <option value="5minute" selected>5 minutes</option>
-            </select>
-          </label>
-          <label for="compare-from">Start date
-            <input id="compare-from" type="date" name="fromDate" required>
-          </label>
-          <label for="compare-to">End date
-            <input id="compare-to" type="date" name="toDate" required>
-          </label>
-        </div>
-        <div class="download-actions">
-          <button id="compare-run" type="submit">Compare candles</button>
-          <a id="compare-file" download="breeze-fyers-comparison.zip" hidden>Download comparison ZIP</a>
-        </div>
-        <p id="compare-status" class="hint" role="status" aria-live="polite"></p>
-      </form>
-    </details>
   </main>
 </body>
 </html>

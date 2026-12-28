@@ -95,7 +95,7 @@
         if (pending === attempt && app.value.trim() === attempt.appId) {
           token.value = data.access_token;
           generatedFor = attempt.appId;
-          status.textContent = "Signed in. The FYERS access token is ready for downloads and comparisons.";
+          status.textContent = "Signed in. The FYERS access token is ready for downloads.";
         }
       } catch (error) {
         if (pending === attempt) status.textContent = error.message || "FYERS sign-in failed. Try again.";
