@@ -55,7 +55,8 @@ def fyers_period(payload):
     if interval not in GROUP_SIZE:
         raise ValueError("FYERS bulk supports 1, 5, or 30 minutes, or 1 day.")
     if last >= now.date():
-        raise ValueError("For FYERS bulk, choose an end date before today in India.")
+        latest = now.date() - timedelta(days=1)
+        raise ValueError(f"For FYERS bulk, choose an end date of {latest.isoformat()} or earlier (IST).")
     if payload.get("provider") != "fyers-prime" and interval != "1day":
         previous_year = now.year - 1
         day = min(now.day, monthrange(previous_year, now.month)[1])

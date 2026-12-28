@@ -128,6 +128,7 @@ function createBulkDownload({ draft, today, notify }) {
   const summary = document.getElementById("bulk-summary");
   const progress = document.getElementById("bulk-progress");
   const start = document.getElementById("bulk-start");
+  const updateDates = document.getElementById("bulk-update-dates");
   const pause = document.getElementById("bulk-pause");
   const save = document.getElementById("bulk-save");
   const clear = document.getElementById("bulk-clear");
@@ -163,6 +164,8 @@ function createBulkDownload({ draft, today, notify }) {
     provider.disabled = open.disabled = working;
     panel.hidden = !job && !working && !note;
     start.disabled = working || !job || job.next >= job.plan.batches;
+    updateDates.hidden = job?.next !== 0 || !isFyers(job.plan.provider);
+    updateDates.disabled = working;
     pause.disabled = !canPause || stopRequested || !job;
     save.disabled = working || !job?.next;
     scope.disabled = save.disabled;
@@ -226,14 +229,7 @@ function createBulkDownload({ draft, today, notify }) {
     }
   }
 
-  open.addEventListener("click", () => exclusive(async () => {
-    job = await readState("job");
-    if (job) {
-      scopeOptions();
-      return "Resume or clear the saved job below.";
-    }
-    const payload = draft();
-    if (!payload.instruments.length) throw new Error("Paste the stock or index list first.");
+  async function requestPlan(payload) {
     redraw(`Checking instruments and estimating ${broker().name} requests…`);
     const response = await fetch("/api/bulk-plan", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -244,10 +240,55 @@ function createBulkDownload({ draft, today, notify }) {
     if ((plan.provider ?? "breeze") !== provider.value) {
       throw new Error("The requested bulk data source is unavailable. Refresh the page and try again.");
     }
-    job = { plan, next: 0, tails: {} };
-    await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(job, "job"));
+    return plan;
+  }
+
+  open.addEventListener("click", () => exclusive(async () => {
+    job = await readState("job");
+    if (job) {
+      scopeOptions();
+      return job.next === 0 && isFyers(job.plan.provider) ? "Use Update dates to apply the dates above to this saved job."
+        : "Resume or clear the saved job below.";
+    }
+    const payload = draft();
+    if (!payload.instruments.length) throw new Error("Paste the stock or index list first.");
+    const plan = await requestPlan(payload);
+    const prepared = { plan, next: 0, tails: {} };
+    await bulkTransaction(await database(), ["state"], "readwrite", (tx) => tx.objectStore("state").put(prepared, "job"));
+    job = prepared;
     scopeOptions();
     return `Enter your ${broker().name} credentials, then start the batches.`;
+  }));
+
+  updateDates.addEventListener("click", () => exclusive(async () => {
+    job = await readState("job");
+    if (job?.next !== 0 || !isFyers(job.plan.provider)) {
+      return "Dates can be updated before any FYERS batches are saved.";
+    }
+    const previous = job.plan;
+    const { fromDate, toDate } = draft();
+    if (fromDate === previous.fromDate && toDate === previous.toDate) {
+      return "Change the dates above, then choose Update dates.";
+    }
+    const { fromTime, toTime } = previous.spans[0];
+    const plan = await requestPlan({
+      instruments: previous.instruments, interval: previous.interval, fromDate, toDate, fromTime, toTime,
+    });
+    const prepared = { ...job, plan };
+    await bulkTransaction(await database(), ["state"], "readwrite", (tx) => {
+      const state = tx.objectStore("state");
+      const current = state.get("job");
+      current.onsuccess = () => {
+        if (current.result?.next !== 0 || JSON.stringify(current.result.plan) !== JSON.stringify(previous)) {
+          tx.abort();
+          return;
+        }
+        state.put(prepared, "job");
+      };
+    });
+    job = prepared;
+    scopeOptions();
+    return "Dates updated. Click Start batches when ready.";
   }));
 
   pause.addEventListener("click", () => {
