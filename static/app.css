@@ -107,6 +107,9 @@ button:disabled { opacity: .65; cursor: progress; }
 #fyers-credentials { border-top: 1px solid var(--border); margin-top: 18px; }
 #fyers-credentials summary { cursor: pointer; font-weight: 650; padding: 12px 0; }
 #fyers-credentials label + label { margin-top: 12px; }
+#fyers-credentials button, #fyers-credentials .hint, #fyers-credentials details, label[for="fyers-token"] { margin-top: 10px; }
+#fyers-redirect { display: block; overflow-wrap: anywhere; }
+#fyers-login-status:empty { display: none; }
 #compare { display: grid; gap: 14px; padding: clamp(18px, 4vw, 35px); }
 #compare a { margin-top: 0; }
 #compare .download-actions { align-items: center; gap: 14px; }

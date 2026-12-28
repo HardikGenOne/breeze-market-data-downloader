@@ -8,6 +8,7 @@
   <script src="/vendor/fflate.js" defer></script>
   <script src="/bulk.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/fyers-login.js" defer></script>
 </head>
 <body>
   <main>
@@ -144,13 +145,25 @@
           <a href="https://api.icicidirect.com/" target="_blank" rel="noopener noreferrer">Open ICICI Breeze ↗</a>
           <details id="fyers-credentials">
             <summary>FYERS credentials</summary>
-            <label for="fyers-app">FYERS App ID
+            <label for="fyers-app">FYERS App ID (API key)
               <input id="fyers-app" maxlength="128" spellcheck="false">
             </label>
-            <label for="fyers-token">FYERS access token
-              <input id="fyers-token" type="password" maxlength="4096">
+            <label for="fyers-secret">FYERS Secret ID (API secret)
+              <input id="fyers-secret" type="password" maxlength="512" autocomplete="off">
             </label>
-            <a href="https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/" target="_blank" rel="noopener noreferrer">Get a FYERS access token ↗</a>
+            <button id="fyers-login" type="button" class="secondary">Sign in to FYERS</button>
+            <p class="hint">Set this exact Redirect URL in your FYERS API Dashboard <code id="fyers-redirect"></code></p>
+            <p id="fyers-login-status" class="hint" role="status" aria-live="polite"></p>
+            <details id="fyers-login-manual" hidden>
+              <summary>Finish sign-in with the callback URL</summary>
+              <label for="fyers-callback-url">Callback URL
+                <input id="fyers-callback-url" type="password" autocomplete="off" maxlength="8192">
+              </label>
+              <button id="fyers-finish-login" type="button" class="secondary">Finish sign-in</button>
+            </details>
+            <label for="fyers-token">FYERS access token
+              <input id="fyers-token" type="password" maxlength="4096" placeholder="Filled after sign-in, or paste a token">
+            </label>
           </details>
         </section>
       </div>

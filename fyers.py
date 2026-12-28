@@ -13,6 +13,7 @@ from history import IST
 
 HISTORY_URL = "https://api-t1.fyers.in/data/history"
 PROFILE_URL = "https://api-t1.fyers.in/api/v3/profile"
+TOKEN_URL = "https://api-t1.fyers.in/api/v3/validate-authcode"
 RESOLUTIONS = {"1minute": "1", "5minute": "5", "30minute": "30", "1day": "D"}
 AUTH_ERRORS = {
     "-8": "FYERS says your access token expired (-8). Generate a fresh token.",
@@ -114,6 +115,35 @@ def check_prime(payload):
         raise BrokerError("FYERS did not return the account’s Prime status.")
     if profile.get("is_prime") is not True:
         raise ValueError("FYERS did not confirm Prime for this account. Use a Prime account token or select FYERS Standard.")
+
+
+def exchange_auth_code(payload):
+    app_hash = credential(payload, "appIdHash", "FYERS app hash", 64)
+    code = credential(payload, "authCode", "FYERS authorization code", 4096)
+    if not re.fullmatch(r"[0-9a-f]{64}", app_hash):
+        raise ValueError("The FYERS app hash is invalid. Start sign-in again.")
+    try:
+        response = requests.post(
+            TOKEN_URL,
+            json={"grant_type": "authorization_code", "appIdHash": app_hash, "code": code},
+            timeout=(8, 25), verify=certifi.where(), allow_redirects=False,
+        )
+    except requests.RequestException:
+        raise BrokerError("Could not exchange the FYERS login code over HTTPS. Start sign-in again.") from None
+    try:
+        result = response.json()
+    except ValueError:
+        result = {}
+    result = result if isinstance(result, dict) else {}
+    status = str(result.get("code", ""))
+    if response.status_code == 429 or status in {"429", "-429"}:
+        raise FyersRateLimited(response.headers)
+    token = result.get("access_token")
+    if (response.status_code == 200 and result.get("s") == "ok" and isinstance(token, str)
+            and len(token) <= 4096 and re.fullmatch(r"[A-Za-z0-9._~+/=-]+", token)):
+        return token
+    code_note = f" (code {status})" if re.fullmatch(r"-?[0-9]{1,6}", status) else ""
+    raise BrokerError(f"FYERS declined the login code{code_note}. Check the App ID and Secret ID, then sign in again.")
 
 
 def historical_candles(session, app_id, token, symbol, resolution, start, end, *, calendar_dates=False):

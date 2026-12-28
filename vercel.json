@@ -2,6 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "headers": [
     {
+      "source": "/fyers/callback",
+      "headers": [
+        {"key": "Cache-Control", "value": "no-store"},
+        {"key": "X-Robots-Tag", "value": "noindex"}
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         {
@@ -50,6 +57,14 @@
       "destination": "/static/bulk.js"
     },
     {
+      "source": "/fyers-login.js",
+      "destination": "/static/fyers-login.js"
+    },
+    {
+      "source": "/fyers/callback",
+      "destination": "/static/fyers-callback.html"
+    },
+    {
       "source": "/vendor/fflate.js",
       "destination": "/static/vendor/fflate.js"
     },
@@ -72,6 +87,10 @@
     {
       "source": "/api/compare",
       "destination": "/api/compare.py"
+    },
+    {
+      "source": "/api/fyers-token",
+      "destination": "/api/fyers-token.py"
     }
   ]
 }
