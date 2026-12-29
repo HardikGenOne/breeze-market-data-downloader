@@ -24,7 +24,8 @@ MASTER_URL = "https://public.fyers.in/sym_details/NSE_CM.csv"
 STOCK_CODE = re.compile(r"[A-Z0-9][A-Z0-9.&_-]{0,29}-(?:EQ|BE|BZ|SM|ST)")
 INDEX_CODE = re.compile(r"[A-Z0-9][A-Z0-9.&_-]{0,63}-INDEX")
 CASH_MARKETS = {"stocks", "indices"}
-MAX_SPAN_DAYS = 100
+INTRADAY_SPAN_DAYS = 100
+DAILY_CASH_SPAN_DAYS = 365
 FYERS_PROVIDERS = {"fyers", "fyers-prime"}
 GROUP_SIZE = {"1minute": 2, "5minute": 4, "30minute": 4, "1day": 4}
 CSV_COLUMNS = ("timestamp_ist", "exchange", "fyers_symbol", "timeframe",
@@ -61,6 +62,10 @@ class Download:
 
 def group_size(provider, interval):
     return 4 if provider == "fyers-prime" else GROUP_SIZE[interval]
+
+
+def batch_span_days(interval, kind):
+    return DAILY_CASH_SPAN_DAYS if interval == "1day" and kind in ("stocks", "indices") else INTRADAY_SPAN_DAYS
 
 
 def cash_query(text, kind):
@@ -232,10 +237,11 @@ def assemble_fyers_plan(payload, catalog):
     selected = exact_instruments(payload, catalog, kind)
     group = group_size(provider, interval)
     batches = ceil(len(selected) / group)
+    span_days = batch_span_days(interval, kind)
     spans = []
     start = first
     while start <= last:
-        end = min(last, start + timedelta(days=MAX_SPAN_DAYS - 1))
+        end = min(last, start + timedelta(days=span_days - 1))
         spans.append({
             "fromDate": start.isoformat(), "toDate": end.isoformat(),
             "fromTime": opening.isoformat(), "toTime": closing.isoformat(),
@@ -278,6 +284,7 @@ def plan_nifty(payload, interval, first, last, opening, closing, provider):
     selected = sorted(contract_items(payload.get("instruments"), MAX_INSTRUMENTS),
                       key=lambda item: item["expiry"])
     group = group_size(provider, interval)
+    span_days = batch_span_days(interval, "nifty")
     spans = []
     offset = clipped = expired_calls = calls = 0
     for day, entries in groupby(selected, key=lambda item: item["expiry"]):
@@ -290,7 +297,7 @@ def plan_nifty(payload, interval, first, last, opening, closing, provider):
         if start != first:
             clipped += count
         while start <= end:
-            stop = min(end, start + timedelta(days=MAX_SPAN_DAYS - 1))
+            stop = min(end, start + timedelta(days=span_days - 1))
             spans.append({
                 "fromDate": start.isoformat(), "toDate": stop.isoformat(),
                 "fromTime": opening.isoformat(), "toTime": closing.isoformat(),
@@ -311,12 +318,13 @@ def plan_nifty(payload, interval, first, last, opening, closing, provider):
 
 def export_fyers_batch(payload):
     interval, first, last, opening, closing = fyers_period(payload)
-    if (last - first).days >= MAX_SPAN_DAYS:
-        raise ValueError("Choose up to 100 calendar days per FYERS batch.")
+    kind = payload.get("kind", "stocks")
+    span_days = batch_span_days(interval, kind)
+    if (last - first).days >= span_days:
+        raise ValueError(f"Choose up to {span_days} calendar days per FYERS batch.")
     entries = payload.get("instruments")
     provider = payload.get("provider", "fyers")
     limit = group_size(provider, interval)
-    kind = payload.get("kind", "stocks")
     nifty = kind == "nifty"
     if not isinstance(entries, list) or not 1 <= len(entries) <= limit:
         raise ValueError("Use a batch from the FYERS bulk planner.")
