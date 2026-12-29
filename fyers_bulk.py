@@ -1,4 +1,4 @@
-"""Plan and serve resumable FYERS stock-history batches."""
+"""Plan and serve resumable FYERS candle downloads."""
 
 import csv
 import io
@@ -22,6 +22,8 @@ from fyers_nifty import archive_start, nifty_contract, read_date, years_ago
 
 MASTER_URL = "https://public.fyers.in/sym_details/NSE_CM.csv"
 STOCK_CODE = re.compile(r"[A-Z0-9][A-Z0-9.&_-]{0,29}-(?:EQ|BE|BZ|SM|ST)")
+INDEX_CODE = re.compile(r"[A-Z0-9][A-Z0-9.&_-]{0,63}-INDEX")
+CASH_MARKETS = {"stocks", "indices"}
 MAX_SPAN_DAYS = 100
 FYERS_PROVIDERS = {"fyers", "fyers-prime"}
 GROUP_SIZE = {"1minute": 2, "5minute": 4, "30minute": 4, "1day": 4}
@@ -29,6 +31,13 @@ CSV_COLUMNS = ("timestamp_ist", "exchange", "fyers_symbol", "timeframe",
                "open", "high", "low", "close", "volume", "open_interest")
 CONTRACT_COLUMNS = ("expiry", "contract_type", "strike", "option_side")
 SUGGESTED_SYMBOLS = ("SBIN", "RELIANCE", "TCS", "INFY", "HDFCBANK")
+INDEX_NAMES = {
+    "NIFTY50-INDEX": "NIFTY 50",
+    "NIFTYBANK-INDEX": "NIFTY Bank",
+    "INDIAVIX-INDEX": "India VIX",
+    "NIFTYIT-INDEX": "NIFTY IT",
+}
+SUGGESTED_INDICES = (*INDEX_NAMES, "NIFTY500-INDEX", "NIFTYAUTO-INDEX", "NIFTYFMCG-INDEX", "NIFTYPHARMA-INDEX")
 MAX_INSTRUMENTS = 1000
 
 
@@ -54,13 +63,21 @@ def group_size(provider, interval):
     return 4 if provider == "fyers-prime" else GROUP_SIZE[interval]
 
 
-class FyersStockCatalog:
+def cash_query(text, kind):
+    query = " ".join(text.upper().split()).removeprefix("NSE:").strip()
+    if kind == "indices":
+        query = query.replace(" ", "")
+        return "NIFTY50" if query == "NIFTY50SPOT" else query
+    return query
+
+
+class FyersCashCatalog:
     def __init__(self):
         self.lock = Lock()
         self.instruments = []
         self.expires = 0
 
-    def get(self):
+    def get(self, kind="stocks"):
         with self.lock:
             if monotonic() >= self.expires:
                 try:
@@ -71,12 +88,18 @@ class FyersStockCatalog:
                     self.expires = monotonic() + 60
                 else:
                     self.expires = monotonic() + 3600
-            return self.instruments
+            indices = kind == "indices"
+            return [item for item in self.instruments if item.code.endswith("-INDEX") == indices]
 
-    def search(self, query):
-        query = " ".join(query.upper().split()).removeprefix("NSE:")
-        instruments = self.get()
+    def search(self, query, kind="stocks"):
+        query = cash_query(query, kind)
+        instruments = self.get(kind)
         if not query:
+            if kind == "indices":
+                by_code = {item.code: item for item in instruments}
+                popular = [by_code.pop(code) for code in SUGGESTED_INDICES if code in by_code]
+                other = sorted(by_code.values(), key=lambda item: (item.name.upper(), item.code))
+                return [asdict(item) for item in (*popular, *other)]
             suggested = {}
             for item in instruments:
                 if item.symbol in SUGGESTED_SYMBOLS and item.code.endswith("-EQ"):
@@ -84,7 +107,7 @@ class FyersStockCatalog:
             return [asdict(suggested[symbol]) for symbol in SUGGESTED_SYMBOLS if symbol in suggested]
         matches = []
         for item in instruments:
-            values = (item.code, item.symbol.upper(), item.name.upper())
+            values = tuple(cash_query(value, kind) for value in (item.code, item.symbol, item.name))
             if query in values:
                 rank = 0
             elif any(value.startswith(query) for value in values):
@@ -104,28 +127,31 @@ class FyersStockCatalog:
                 raise ValueError
             items = []
             for row in csv.reader(io.StringIO(response.content.decode("utf-8-sig"))):
-                if len(row) < 14 or row[2] != "0" or not row[9].startswith("NSE:"):
+                if len(row) < 14 or not row[9].startswith("NSE:"):
                     continue
                 code = row[9].removeprefix("NSE:")
-                if STOCK_CODE.fullmatch(code):
+                if row[2] == "0" and STOCK_CODE.fullmatch(code):
                     items.append(Instrument("NSE", code, row[13].strip(), row[1].strip()))
+                elif row[2] == "10" and INDEX_CODE.fullmatch(code):
+                    name = INDEX_NAMES.get(code, row[13].strip() or code.removesuffix("-INDEX"))
+                    items.append(Instrument("NSE", code, row[13].strip(), name))
             if items:
                 return items
         except (requests.RequestException, ValueError, csv.Error):
             pass
-        raise BrokerError("The FYERS NSE stock master is unavailable. Try again shortly.")
+        raise BrokerError("The FYERS NSE symbol master is unavailable. Try again shortly.")
 
 
-def exact_instruments(payload, catalog):
+def exact_instruments(payload, catalog, kind):
     entries = payload.get("instruments")
     if not isinstance(entries, list) or not entries:
-        raise ValueError("Enter at least one NSE stock.")
+        raise ValueError("Enter at least one NSE index." if kind == "indices" else "Enter at least one NSE stock.")
     if len(entries) > MAX_INSTRUMENTS:
         raise ValueError(f"Use up to {MAX_INSTRUMENTS:,} entries per export.")
     candidates = {}
-    for item in catalog.get():
+    for item in catalog.get(kind):
         for rank, value in enumerate((item.code, item.symbol, item.name)):
-            value = " ".join(value.upper().split())
+            value = cash_query(value, kind)
             previous = candidates.get(value)
             if previous is None or rank < previous[0]:
                 candidates[value] = (rank, {item.code})
@@ -136,11 +162,11 @@ def exact_instruments(payload, catalog):
     ambiguous = []
     for item in entries:
         if not isinstance(item, dict) or item.get("exchange") != "NSE" or item.get("product", "cash") != "cash":
-            raise ValueError("FYERS downloads support NSE stocks.")
+            raise ValueError("Choose NSE instruments for this market.")
         label = item.get("instrument")
         if not isinstance(label, str) or not label.strip() or len(label) > 120:
-            raise ValueError("Enter valid NSE stock names or symbols.")
-        value = " ".join(label.upper().split()).removeprefix("NSE:")
+            raise ValueError("Enter valid NSE names or symbols.")
+        value = cash_query(label, kind)
         match = candidates.get(value)
         if match and len(match[1]) == 1:
             code, = match[1]
@@ -192,15 +218,18 @@ def fyers_period(payload):
 def assemble_fyers_plan(payload, catalog):
     interval, first, last, opening, closing = fyers_period(payload)
     provider = "fyers-prime" if payload.get("provider") == "fyers-prime" else "fyers"
-    if payload.get("kind") == "nifty":
+    kind = payload.get("kind", "stocks")
+    if kind == "nifty":
         return plan_nifty(payload, interval, first, last, opening, closing, provider)
+    if not isinstance(kind, str) or kind not in CASH_MARKETS:
+        raise ValueError("Choose NSE stocks, NSE spot indices, or NIFTY futures and options.")
     if provider == "fyers-prime":
         earliest = date(1998, 1, 1) if interval == "1day" else date(2017, 12, 4)
         if first < earliest:
             raise ValueError(f"Choose a FYERS Prime start date of {earliest.isoformat()} or later for this timeframe.")
     elif (last - first).days >= 366:
         raise ValueError("Choose up to 366 calendar days per FYERS bulk job.")
-    selected = exact_instruments(payload, catalog)
+    selected = exact_instruments(payload, catalog, kind)
     group = group_size(provider, interval)
     batches = ceil(len(selected) / group)
     spans = []
@@ -213,11 +242,14 @@ def assemble_fyers_plan(payload, catalog):
             "calls": 1, "group": group, "batches": batches,
         })
         start = end + timedelta(days=1)
-    return {
+    plan = {
         "provider": provider, "instruments": selected, "spans": spans,
         "batches": len(spans) * batches, "calls": len(spans) * len(selected),
         "interval": interval, "fromDate": first.isoformat(), "toDate": last.isoformat(),
     }
+    if kind == "indices":
+        plan["kind"] = kind
+    return plan
 
 
 def contract_items(entries, limit):
@@ -284,20 +316,24 @@ def export_fyers_batch(payload):
     entries = payload.get("instruments")
     provider = payload.get("provider", "fyers")
     limit = group_size(provider, interval)
-    nifty = payload.get("kind") == "nifty"
+    kind = payload.get("kind", "stocks")
+    nifty = kind == "nifty"
     if not isinstance(entries, list) or not 1 <= len(entries) <= limit:
         raise ValueError("Use a batch from the FYERS bulk planner.")
     if nifty:
         contracts = contract_items(entries, limit)
     else:
+        if not isinstance(kind, str) or kind not in CASH_MARKETS:
+            raise ValueError("Choose NSE stocks, NSE spot indices, or NIFTY futures and options.")
+        code_pattern = INDEX_CODE if kind == "indices" else STOCK_CODE
         contracts = []
         codes = set()
         for item in entries:
             if not isinstance(item, dict) or item.get("exchange") != "NSE":
-                raise ValueError("FYERS bulk downloads support NSE stocks.")
+                raise ValueError("Choose NSE instruments for this market.")
             code = item.get("instrument")
-            if not isinstance(code, str) or not STOCK_CODE.fullmatch(code) or code in codes:
-                raise ValueError("Use verified FYERS stock codes from the bulk planner.")
+            if not isinstance(code, str) or not code_pattern.fullmatch(code) or code in codes:
+                raise ValueError("Use verified FYERS symbols for this market from the bulk planner.")
             codes.add(code)
             contracts.append({"instrument": code})
 

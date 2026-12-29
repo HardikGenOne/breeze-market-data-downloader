@@ -33,32 +33,39 @@ endDate.value = yesterday;
 let searchTimer;
 let searchVersion = 0;
 let highlighted = -1;
-const selected = [];
+const cashDrafts = {
+  stocks: { input: "", selected: [] },
+  indices: { input: "", selected: [] },
+};
+let cashKind = kind.value === "indices" ? "indices" : "stocks";
+const selectedSymbols = () => cashDrafts[cashKind].selected;
 const listHint = "Paste a list separated by commas or new lines.";
+const earliestIndexDate = $("indices-start");
 
-function pendingStocks() {
+function pendingSymbols() {
   return instrument.value.split(/[,\r\n]+/).map((name) => name.trim()).filter(Boolean);
 }
 
-function stockKey(name) {
+function symbolKey(name) {
   return name.toUpperCase().replace(/\s+/g, " ").replace(/^NSE:/, "");
 }
 
-function stocksForDownload() {
-  const stocks = new Map();
-  for (const name of [...selected, ...pendingStocks()]) {
-    const key = stockKey(name);
-    if (!stocks.has(key)) stocks.set(key, name);
+function symbolsForDownload() {
+  const symbols = new Map();
+  for (const name of [...selectedSymbols(), ...pendingSymbols()]) {
+    const key = symbolKey(name);
+    if (!symbols.has(key)) symbols.set(key, name);
   }
-  return [...stocks.values()];
+  return [...symbols.values()];
 }
 
 function updateButtons() {
-  add.disabled = pendingStocks().length === 0;
-  clear.disabled = selected.length === 0 && instrument.value.length === 0;
+  add.disabled = pendingSymbols().length === 0;
+  clear.disabled = selectedSymbols().length === 0 && instrument.value.length === 0;
 }
 
 function renderSelection() {
+  const selected = selectedSymbols();
   added.replaceChildren();
   for (const [index, item] of selected.entries()) {
     const chip = document.createElement("li");
@@ -107,17 +114,17 @@ function chooseSuggestion(item, token) {
 }
 
 function showSuggestions(items, token) {
-  const used = new Set(stocksForDownload().map(stockKey));
+  const used = new Set(symbolsForDownload().map(symbolKey));
   for (const item of items) {
-    if (!token.query && [item.symbol, item.code, item.name].some((name) => used.has(stockKey(name)))) continue;
+    if (!token.query && [item.symbol, item.code, item.name].some((name) => used.has(symbolKey(name)))) continue;
     const option = document.createElement("li");
     option.id = `instrument-option-${suggestions.children.length}`;
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", "false");
     const symbol = document.createElement("strong");
-    symbol.textContent = item.symbol;
+    symbol.textContent = cashKind === "indices" ? item.name : item.symbol;
     const name = document.createElement("span");
-    name.textContent = `${item.name} · ${item.code}`;
+    name.textContent = cashKind === "indices" ? `NSE:${item.code}` : `${item.name} · ${item.code}`;
     option.append(symbol, name);
     option.addEventListener("mousedown", (event) => event.preventDefault());
     option.addEventListener("click", () => chooseSuggestion(item, token));
@@ -130,22 +137,22 @@ function showSuggestions(items, token) {
 function scheduleLookup() {
   closeSuggestions();
   updateButtons();
-  lookup.textContent = listHint;
+  lookup.textContent = cashKind === "indices" ? "Click the field to browse indices, or type a name." : listHint;
   if (document.activeElement !== instrument) return;
   const token = activeToken();
-  if (!token.query && !token.start) return;
+  if (!token.query && !token.start && cashKind !== "indices") return;
   const version = searchVersion;
   searchTimer = setTimeout(async () => {
-    const params = new URLSearchParams({ q: token.query, provider: provider.value });
+    const params = new URLSearchParams({ q: token.query, provider: provider.value, kind: cashKind });
     try {
       const response = await fetch(`/api/instruments?${params}`);
       const result = await response.json();
       if (version !== searchVersion) return;
       if (!response.ok) throw new Error(result.error);
       showSuggestions(result, token);
-      if (token.query && !result.length) lookup.textContent = "No matching FYERS stocks.";
+      if (token.query && !result.length) lookup.textContent = "No matching FYERS symbols.";
     } catch (error) {
-      if (version === searchVersion) lookup.textContent = error.message || "Stock search is unavailable.";
+      if (version === searchVersion) lookup.textContent = error.message || "Symbol search is unavailable.";
     }
   }, 220);
 }
@@ -178,7 +185,8 @@ instrument.addEventListener("keyup", (event) => {
 });
 
 add.addEventListener("click", () => {
-  selected.splice(0, selected.length, ...stocksForDownload());
+  const selected = selectedSymbols();
+  selected.splice(0, selected.length, ...symbolsForDownload());
   instrument.value = "";
   scheduleLookup();
   renderSelection();
@@ -186,7 +194,7 @@ add.addEventListener("click", () => {
 });
 
 clear.addEventListener("click", () => {
-  selected.length = 0;
+  selectedSymbols().length = 0;
   instrument.value = "";
   scheduleLookup();
   renderSelection();
@@ -196,13 +204,14 @@ clear.addEventListener("click", () => {
 interval.addEventListener("change", () => {
   const daily = interval.value === "1day";
   $("hours").hidden = $("hours").disabled = daily;
+  updateIndexDate();
 });
 
 const prepare = createBulkDownload({
   kind,
   draft: () => ({
     instruments: kind.value === "nifty" ? nifty.contracts()
-      : stocksForDownload().map((name) => ({ instrument: name, exchange: "NSE" })),
+      : symbolsForDownload().map((name) => ({ instrument: name, exchange: "NSE" })),
     kind: kind.value,
     interval: interval.value,
     fromDate: startDate.value,
@@ -225,7 +234,27 @@ kind.addEventListener("change", () => {
   $("stock-fields").hidden = kind.value === "nifty";
   $("nifty-fields").hidden = kind.value !== "nifty";
   closeSuggestions();
+  if (kind.value !== "nifty") {
+    cashDrafts[cashKind].input = instrument.value;
+    cashKind = kind.value;
+    instrument.value = cashDrafts[cashKind].input;
+    const indices = cashKind === "indices";
+    $("instrument-label").textContent = indices ? "NSE spot indices" : "NSE stocks";
+    instrument.placeholder = indices ? "NIFTY 50, BANKNIFTY, India VIX, NIFTY IT" : "SBIN, RELIANCE, INFY";
+    suggestions.setAttribute("aria-label", indices ? "Index suggestions" : "Stock suggestions");
+    added.setAttribute("aria-label", indices ? "Indices added to this download" : "Stocks added to this download");
+    renderSelection();
+    scheduleLookup();
+  }
+  updateIndexDate();
 });
+
+function updateIndexDate() {
+  earliestIndexDate.hidden = kind.value !== "indices" || provider.value !== "fyers-prime" || interval.value === "1day";
+}
+
+provider.addEventListener("change", updateIndexDate);
+earliestIndexDate.addEventListener("click", () => { startDate.value = "2017-12-04"; });
 kind.dispatchEvent(new Event("change"));
 
 form.addEventListener("submit", (event) => {

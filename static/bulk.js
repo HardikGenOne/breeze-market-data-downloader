@@ -158,7 +158,7 @@ function createBulkDownload({ draft, today, notify, kind }) {
   let canPause = false;
   let wakePause;
   const database = (source = provider.value, market = kind.value) => {
-    const key = market === "nifty" ? `${source}-nifty` : source;
+    const key = market === "stocks" ? source : `${source}-${market}`;
     if (!databases.has(key)) databases.set(key, openBulkDatabase(key));
     return databases.get(key);
   };
@@ -271,7 +271,8 @@ function createBulkDownload({ draft, today, notify, kind }) {
     }
     const payload = draft();
     if (!payload.instruments.length) {
-      throw new Error(kind.value === "nifty" ? "Choose and add at least one NIFTY contract." : "Paste the NSE stock list first.");
+      if (kind.value === "nifty") throw new Error("Choose and add at least one NIFTY contract.");
+      throw new Error(kind.value === "indices" ? "Choose at least one NSE spot index." : "Paste the NSE stock list first.");
     }
     const plan = await requestPlan(payload);
     const prepared = { plan, next: 0, tails: {} };
@@ -516,7 +517,7 @@ function createBulkDownload({ draft, today, notify, kind }) {
     if (!files) return "No saved files in that instrument group.";
     const partial = job.next < plan.batches ? "_partial" : "";
     const group = offset === null ? "" : `_instruments_${offset + 1}-${offset + selection.length}`;
-    const market = plan.kind === "nifty" ? "_nifty" : "";
+    const market = plan.kind ? `_${plan.kind}` : "";
     fileLink.download = `${plan.provider}${market}_bulk_${plan.interval}_${plan.fromDate}_${plan.toDate}${group}${partial}.zip`;
     fileLink.href = URL.createObjectURL(new Blob(chunks, { type: "application/zip" }));
     fileLink.hidden = false;

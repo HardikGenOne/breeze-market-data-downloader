@@ -22,6 +22,12 @@ Click **Prepare FYERS download** and **Start batches**. Keep the tab open while 
 
 Choose **Prepare bulk ZIP** or **Prepare partial ZIP**, then **Download ZIP file**. Archives contain a chronological CSV for each included stock. The merger checks the symbol, timeframe, dates, and ordering. Missing candles stay as gaps. If the broker returns no candles for a stock, its CSV contains the header.
 
+## Download NSE spot indices
+
+Set **Market** to **NSE spot indices**. Click the symbol field to browse FYERS’ index master, or enter names such as **NIFTY 50**, **Bank Nifty**, **India VIX**, and **NIFTY IT**. Choose **FYERS Prime** and **1 minute**, then click **Start at 4 Dec 2017** to use the beginning of FYERS’ published NSE intraday window. Individual indices can start later. [FYERS historical coverage](https://support.fyers.in/portal/en/kb/articles/how-can-i-get-historical-data-for-a-symbol-over-a-specific-date-range-using-the-history-api)
+
+Each index gets a CSV in the ZIP. The index job has its own saved batches. Switch back to **NSE stocks** under the same FYERS plan to view or resume the stock job in that browser profile.
+
 ## Download NIFTY futures and options
 
 Set **Market** to **NIFTY futures and options** and select the contract type. **Currently listed** uses the FYERS derivatives symbol master. For **Expired**, sign in to FYERS, select the expiry year, and click **Load expiries**. Choose the expiry, and for options choose weekly or monthly, a strike or **All strikes**, and CE, PE, or both. Add contracts to include several expiries and contract types in the same ZIP.

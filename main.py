@@ -10,7 +10,7 @@ from threading import BoundedSemaphore, Lock
 from urllib.parse import parse_qs, urlsplit
 
 from fyers import BrokerError, FyersRateLimited, FyersUnavailable, check_prime, exchange_auth_code
-from fyers_bulk import FYERS_PROVIDERS, FyersStockCatalog, assemble_fyers_plan, export_fyers_batch
+from fyers_bulk import CASH_MARKETS, FYERS_PROVIDERS, FyersCashCatalog, assemble_fyers_plan, export_fyers_batch
 from fyers_nifty import ListedNifty, contract_lookup
 
 
@@ -28,7 +28,7 @@ FILES = {
 
 
 def make_routes(catalog=None, *, hosted=False):
-    fyers_stocks = catalog if catalog is not None else FyersStockCatalog()
+    fyers_cash = catalog if catalog is not None else FyersCashCatalog()
     listed_nifty = ListedNifty()
     download_slot = Lock()
     prime_slots = BoundedSemaphore(6)
@@ -88,14 +88,18 @@ def make_routes(catalog=None, *, hosted=False):
                 query = params.get("q", [""])[0][:120]
                 exchange = params.get("exchange", ["NSE"])[0]
                 provider = params.get("provider", ["fyers"])[0]
+                kind = params.get("kind", ["stocks"])[0]
                 if provider not in FYERS_PROVIDERS:
                     self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose FYERS Standard or Prime."})
                     return
                 if exchange != "NSE":
-                    self.json(HTTPStatus.BAD_REQUEST, {"error": "FYERS downloads support NSE stocks."})
+                    self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose NSE instruments."})
+                    return
+                if kind not in CASH_MARKETS:
+                    self.json(HTTPStatus.BAD_REQUEST, {"error": "Choose NSE stocks or NSE spot indices."})
                     return
                 try:
-                    self.json(HTTPStatus.OK, fyers_stocks.search(query))
+                    self.json(HTTPStatus.OK, fyers_cash.search(query, kind))
                 except BrokerError as error:
                     self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             else:
@@ -129,7 +133,7 @@ def make_routes(catalog=None, *, hosted=False):
                 return
             if path == "/api/bulk-plan":
                 try:
-                    self.json(HTTPStatus.OK, assemble_fyers_plan(payload, fyers_stocks))
+                    self.json(HTTPStatus.OK, assemble_fyers_plan(payload, fyers_cash))
                 except ValueError as error:
                     self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                 except BrokerError as error:

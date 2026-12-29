@@ -66,6 +66,7 @@ input::placeholder, textarea::placeholder { color: #66748a; opacity: 1; }
 #nifty-fields { margin: 15px 0; }
 #nifty-option-fields, #nifty-status { margin-top: 10px; }
 #nifty-fields .selection-list { margin-top: 10px; max-height: 12rem; overflow: auto; }
+#indices-start { margin-top: 8px; }
 .nifty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 section > label + label, section > label + .pair, section > label + .hint { margin-top: 16px; }
 fieldset { border: 0; padding: 0; margin: 18px 0 0; min-inline-size: 0; }

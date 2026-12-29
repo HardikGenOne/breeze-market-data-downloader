@@ -16,7 +16,7 @@
     <header class="page-header">
       <div class="source"><span aria-hidden="true"></span> FYERS</div>
       <h1>Historical market data</h1>
-      <p>Download NSE stocks, NIFTY futures, and NIFTY options as CSVs in a ZIP.</p>
+      <p>Download NSE stocks, spot indices, and NIFTY futures and options as CSVs in a ZIP.</p>
     </header>
 
     <form id="export" method="post" autocomplete="off">
@@ -32,12 +32,13 @@
           <label for="market-kind">Market
             <select id="market-kind">
               <option value="stocks">NSE stocks</option>
+              <option value="indices">NSE spot indices</option>
               <option value="nifty">NIFTY futures and options</option>
             </select>
           </label>
           <div id="stock-fields">
             <div class="instrument-field">
-              <label for="instrument">NSE stocks
+              <label for="instrument"><span id="instrument-label">NSE stocks</span>
                 <textarea id="instrument" rows="2" maxlength="122000" spellcheck="false"
                           placeholder="SBIN, RELIANCE, INFY" aria-autocomplete="list"
                           aria-expanded="false" aria-controls="instruments" aria-describedby="lookup"
@@ -119,6 +120,7 @@
             <label for="fromDate">Start date <input type="date" id="fromDate" required></label>
             <label for="toDate">End date <input type="date" id="toDate" required></label>
           </div>
+          <button id="indices-start" type="button" class="secondary" hidden>Start at 4 Dec 2017</button>
           <fieldset id="hours">
             <legend>Daily time window <span>IST</span></legend>
             <div class="pair">
