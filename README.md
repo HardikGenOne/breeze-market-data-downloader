@@ -30,6 +30,8 @@ Each index gets a CSV in the ZIP. The index job has its own saved batches. Switc
 
 ## Download NIFTY futures and options
 
+For automatic historical ATM selection, open **Historical NIFTY ATM options archive**. This separate Prime-only workflow keeps weekly and monthly jobs independently of stock and manual NIFTY jobs. Choose an expiry range from 2020 onward and 1, 7, 30 or 100 calendar days of one-minute history ending at each expiry. The ATM is the listed strike nearest the expiry-date NIFTY spot daily close (lower strike on an exact tie), with up to 20 listed strikes on each side and both CE and PE. This is a retrospective selection and cannot be used as an intraday signal without look-ahead bias. Missing contract sides, shorter strike ladders, empty candle files and missing OI are recorded in each monthly ZIP's manifest. Completed batches are saved before advancing; temporary errors retry automatically. Keep the tab open and renew the token if needed.
+
 Set **Market** to **NIFTY futures and options** and select the contract type. **Currently listed** uses the FYERS derivatives symbol master. For **Expired**, sign in to FYERS, select the expiry year, and click **Load expiries**. Choose the expiry, and for options choose weekly or monthly, a strike or **All strikes**, and CE, PE, or both. Add contracts to include several expiries and contract types in the same ZIP.
 
 Choose a history range that overlaps each selected contract. **Use expiry day** sets both dates to the selected past expiry. Downloads stop at each contract's expiry and use the dates covered by your FYERS plan. A derivatives CSV includes open interest when supplied, expiry, contract type, strike, and option side. The downloader keeps separate jobs for stocks and NIFTY contracts.

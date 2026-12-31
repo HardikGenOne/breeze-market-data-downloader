@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fyers import BrokerError, FyersRateLimited, FyersUnavailable, check_prime, exchange_auth_code
 from fyers_bulk import CASH_MARKETS, FYERS_PROVIDERS, FyersCashCatalog, assemble_fyers_plan, export_fyers_batch
-from fyers_nifty import ListedNifty, contract_lookup
+from fyers_nifty import ListedNifty, contract_lookup, historical_atm
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -22,6 +22,8 @@ FILES = {
     "/bulk.js": ("bulk.js", "text/javascript; charset=utf-8"),
     "/fyers-login.js": ("fyers-login.js", "text/javascript; charset=utf-8"),
     "/nifty.js": ("nifty.js", "text/javascript; charset=utf-8"),
+    "/atm-options.js": ("atm-options.js", "text/javascript; charset=utf-8"),
+    "/atm-options": ("atm-options.html", "text/html; charset=utf-8"),
     "/fyers/callback": ("fyers-callback.html", "text/html; charset=utf-8"),
     "/vendor/fflate.js": ("vendor/fflate.js", "text/javascript; charset=utf-8"),
 }
@@ -150,7 +152,8 @@ def make_routes(catalog=None, *, hosted=False):
                     self.json(HTTPStatus.OK, {"access_token": exchange_auth_code(payload)})
                     return
                 if path == "/api/nifty-contracts":
-                    self.json(HTTPStatus.OK, contract_lookup(payload, listed_nifty))
+                    self.json(HTTPStatus.OK, historical_atm(payload) if payload.get("action") == "atm"
+                              else contract_lookup(payload, listed_nifty))
                     return
                 if is_prime_bulk and payload.get("verifyPrime") is True:
                     check_prime(payload)

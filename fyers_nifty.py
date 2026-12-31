@@ -4,14 +4,15 @@ import csv
 import io
 import re
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from threading import Lock
 from time import monotonic
 
 import certifi
 import requests
 
-from fyers import IST, BrokerError, fyers_credentials, fyers_get, rejection_message
+from fyers import IST, BrokerError, fyers_credentials, fyers_get, historical_candles, rejection_message
 
 
 MASTER_URL = "https://public.fyers.in/sym_details/NSE_FO.csv"
@@ -172,3 +173,53 @@ def contract_lookup(payload, listed):
     except (ValueError, TypeError, AttributeError):
         raise BrokerError("FYERS returned unreadable NIFTY contract symbols.") from None
     return {"contracts": list({item["instrument"]: item for item in result}.values())}
+
+
+def historical_atm(payload):
+    """Freeze an expiry's strike selection using its actual daily spot close."""
+    if payload.get("provider") != "fyers-prime":
+        raise ValueError("The historical ATM archive requires FYERS Prime.")
+    expiry = read_date(payload.get("expiry"), "expiry date")
+    if not date(2020, 1, 1) <= expiry < datetime.now(IST).date():
+        raise ValueError("Choose an expired NIFTY expiry from January 2020 onward.")
+    cycle = payload.get("cycle")
+    if cycle not in ("weekly", "monthly"):
+        raise ValueError("Choose weekly or monthly expiries.")
+    entries = contract_lookup({**payload, "source": "expired", "action": "contracts"}, None)["contracts"]
+    options = [item for item in entries if item["product"] == "options" and item["cycle"] == cycle]
+    if not options:
+        raise BrokerError(f"FYERS returned no {cycle} option symbols for {expiry}.")
+    app_id, token = fyers_credentials(payload)
+    with requests.Session() as session:
+        rows = historical_candles(session, app_id, token, UNDERLYING, "D",
+            datetime.combine(expiry, time.min), datetime.combine(expiry + timedelta(days=1), time.min),
+            calendar_dates=True)
+    closes = [values[3] for stamp, values in rows if stamp.date() == expiry]
+    if len(closes) != 1 or closes[0] is None or closes[0] <= 0:
+        raise BrokerError(f"No unique positive NIFTY spot close for {expiry}. The expiry has not been skipped.")
+    close = Decimal(str(closes[0]))
+    by_strike = {}
+    for item in options:
+        strike = Decimal(item["strike"])
+        if strike <= 0:
+            raise BrokerError(f"Invalid listed strike for {expiry}.")
+        sides = by_strike.setdefault(strike, {})
+        if item["side"] in sides and sides[item["side"]]["instrument"] != item["instrument"]:
+            raise BrokerError(f"Ambiguous option symbol for {expiry}, strike {strike}.")
+        sides[item["side"]] = item
+    strikes = sorted(by_strike)
+    atm = min(strikes, key=lambda strike: (abs(strike - close), strike))
+    center = strikes.index(atm)
+    low, high = max(0, center - 20), min(len(strikes), center + 21)
+    selected = []
+    missing = []
+    for strike in strikes[low:high]:
+        for side in ("CE", "PE"):
+            item = by_strike[strike].get(side)
+            if item:
+                selected.append(item)
+            else:
+                missing.append({"strike": str(strike), "side": side})
+    return {"expiry": expiry.isoformat(), "cycle": cycle, "spot_close": str(close),
+            "atm": str(atm), "below": center - low, "above": high - center - 1,
+            "missing": missing, "contracts": selected}

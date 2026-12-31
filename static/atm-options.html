@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NIFTY historical ATM options</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/vendor/fflate.js" defer></script>
+  <script src="/bulk.js" defer></script>
+  <script src="/fyers-login.js" defer></script>
+  <script src="/atm-options.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div class="source">FYERS Prime</div>
+      <h1>NIFTY historical ATM options</h1>
+      <p>Download expired CE and PE contracts at up to 20 listed strikes on either side of ATM, plus ATM, with one-minute candles and open interest.</p>
+      <a href="/">Back to market data</a>
+    </header>
+    <form id="archive-form" method="post" autocomplete="off">
+      <div class="panels">
+        <section>
+          <h2>Expiry selection</h2>
+          <label>Expiry cycle
+            <select id="archive-cycle">
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </label>
+          <div class="pair">
+            <label>First expiry from <input id="archive-from" type="date" min="2020-01-01" value="2020-01-01" required></label>
+            <label>Last expiry through <input id="archive-to" type="date" required></label>
+          </div>
+          <label>History per expiry (calendar days)
+            <select id="archive-days">
+              <option value="1">Expiry day</option>
+              <option value="7">7 days ending on expiry</option>
+              <option value="30">30 days ending on expiry</option>
+              <option value="100">100 days ending on expiry</option>
+            </select>
+          </label>
+          <p class="hint">ATM is the listed strike nearest the NIFTY spot daily close on the expiry date. This is an end-of-day selection and uses information unavailable earlier in that session. Missing strikes, sides, candles and OI are reported in the ZIP manifest.</p>
+          <p class="hint">Weekly and monthly jobs have separate storage. Export completed expiries by month or individually.</p>
+        </section>
+        <section id="fyers-credentials" aria-labelledby="auth-heading">
+          <h2 id="auth-heading">FYERS credentials</h2>
+          <label for="fyers-app">FYERS App ID (API key)
+            <input id="fyers-app" maxlength="128" spellcheck="false">
+          </label>
+          <label for="fyers-secret">FYERS Secret ID (API secret)
+            <input id="fyers-secret" type="password" maxlength="512" autocomplete="off">
+          </label>
+          <button id="fyers-login" type="button" class="secondary">Sign in to FYERS</button>
+          <p class="hint">Set this exact Redirect URL in your FYERS API Dashboard <code id="fyers-redirect"></code></p>
+          <p id="fyers-login-status" class="hint" role="status" aria-live="polite"></p>
+          <details id="fyers-login-manual" hidden>
+            <summary>Finish sign-in with the callback URL</summary>
+            <label for="fyers-callback-url">Callback URL
+              <input id="fyers-callback-url" type="password" autocomplete="off" maxlength="8192">
+            </label>
+            <button id="fyers-finish-login" type="button" class="secondary">Finish sign-in</button>
+          </details>
+          <label for="fyers-token">FYERS access token
+            <input id="fyers-token" type="password" maxlength="4096" placeholder="Filled after sign-in, or paste a token">
+          </label>
+        </section>
+      </div>
+      <section>
+        <h2>Download progress</h2>
+        <p id="archive-summary" class="hint"></p>
+        <progress id="archive-progress" aria-label="Completed expiries" hidden></progress>
+        <p id="archive-status" role="status" aria-live="polite">Choose an expiry range and start the archive.</p>
+        <div class="bulk-actions">
+          <button id="archive-start" type="submit">Start archive</button>
+          <button id="archive-pause" type="button" class="secondary" disabled>Pause</button>
+          <button id="archive-clear" type="button" class="secondary" disabled>Clear this archive</button>
+        </div>
+        <div class="bulk-actions">
+          <label>Completed expiry or month <select id="archive-month" disabled></select></label>
+          <button id="archive-zip" type="button" class="secondary" disabled>Prepare ZIP</button>
+          <a id="archive-file" hidden>Download ZIP</a>
+        </div>
+      </section>
+    </form>
+  </main>
+</body>
+</html>

@@ -65,6 +65,14 @@
       "destination": "/static/nifty.js"
     },
     {
+      "source": "/atm-options",
+      "destination": "/static/atm-options.html"
+    },
+    {
+      "source": "/atm-options.js",
+      "destination": "/static/atm-options.js"
+    },
+    {
       "source": "/fyers/callback",
       "destination": "/static/fyers-callback.html"
     },
