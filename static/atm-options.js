@@ -51,7 +51,8 @@
     if (job) {
       progress.max = Math.max(1, job.expiries.length);
       progress.value = job.next;
-      $("archive-summary").textContent = `${job.cycle} · ${job.from} to ${job.to} · ${job.days} calendar days per expiry · ${job.next} of ${job.expiries.length} expiries complete`;
+      const excluded = (job.excluded ?? []).length;
+      $("archive-summary").textContent = `${job.cycle} · ${job.from} to ${job.to} · ${job.days} calendar days per expiry · ${job.next} of ${job.expiries.length} expiries complete${excluded ? ` · ${excluded} verified as the other cycle` : ""}`;
     } else $("archive-summary").textContent = "";
     if (note) status.textContent = note;
     const months = [...new Set((job?.expiries ?? []).slice(0, job?.next ?? 0).map(expiry => expiry.slice(0,7)))];
@@ -110,7 +111,19 @@
           }
           job = {cycle:cycle.value, from:from.value, to:to.value, days:Number(days.value),
             nextYear:Number(from.value.slice(0,4)), lastYear:Number(to.value.slice(0,4)),
-            expiries:[], next:0, current:null, retryAt:0, strikes:0, transient:0, rateDay:"", rateHits:0};
+            expiries:[], next:0, current:null, retryAt:0, strikes:0, transient:0, rateDay:"", rateHits:0,
+            cycleDiscoveryVersion:2, discoveryFrom:from.value, excluded:[]};
+          await persist();
+        } else if (job.cycleDiscoveryVersion !== 2) {
+          // Preserve the completed prefix and any partially downloaded expiry.
+          // Re-discover candidates only from the first unfinished expiry onward.
+          const unfinished = job.expiries[job.next];
+          if (unfinished || job.nextYear <= job.lastYear) {
+            job.discoveryFrom = unfinished ?? job.from;
+            job.nextYear = Number(job.discoveryFrom.slice(0,4));
+          }
+          job.cycleDiscoveryVersion = 2;
+          job.excluded = job.excluded ?? [];
           await persist();
         }
         let verified = false;
@@ -131,8 +144,15 @@
               render("Finding " + job.cycle + " expiries for " + job.nextYear + "…");
               const response = await post("/api/nifty-contracts", {source:"expired",action:"expiries",year:job.nextYear});
               const rows = (await response.json()).expiries;
-              const dates = rows.filter(row => row.cycle === job.cycle && row.date >= job.from && row.date <= job.to).map(row => row.date);
-              job.expiries = [...new Set([...job.expiries,...dates])].sort();
+              // Verify all option candidates against the actual option symbols.
+              const dates = rows.filter(row => row.cycle && row.date >= (job.discoveryFrom ?? job.from)
+                && row.date <= job.to).map(row => row.date);
+              const completed = job.expiries.slice(0,job.next);
+              const known = new Set(completed);
+              const excluded = new Set((job.excluded ?? []).map(row => row.expiry));
+              const pending = [...new Set([...job.expiries.slice(job.next),...dates])]
+                .filter(day => !known.has(day) && !excluded.has(day)).sort();
+              job.expiries = [...completed,...pending];
               job.nextYear++;
               await persist();
               await wait(600);
@@ -144,6 +164,15 @@
               render("Resolving historical ATM for " + expiry + "…");
               const response = await post("/api/nifty-contracts", {action:"atm",source:"expired",expiry,cycle:job.cycle});
               const manifest = await response.json();
+              if (manifest.expiry === expiry && manifest.cycle === job.cycle && manifest.excluded === true
+                  && ["weekly","monthly"].includes(manifest.actual_cycle) && manifest.actual_cycle !== job.cycle) {
+                job.excluded = [...(job.excluded ?? []), {expiry, actual_cycle:manifest.actual_cycle}];
+                job.expiries.splice(job.next,1);
+                await persist();
+                render(`${expiry} verified as ${manifest.actual_cycle}; continuing the ${job.cycle} archive.`);
+                await wait(1200);
+                continue;
+              }
               if (manifest.expiry !== expiry || manifest.cycle !== job.cycle || !manifest.contracts?.length) {
                 throw new Error("FYERS returned an invalid ATM selection.");
               }
@@ -253,7 +282,8 @@
       }
       const manifest=new fflate.ZipPassThrough("manifest.json");
       archive.add(manifest);
-      manifest.push(new TextEncoder().encode(JSON.stringify({cycle:job.cycle,month:month.value,atm_reference:"NIFTY spot expiry-date daily close; retrospective selection",expiries:manifests},null,2)),true);
+      manifest.push(new TextEncoder().encode(JSON.stringify({cycle:job.cycle,month:month.value,atm_reference:"NIFTY spot expiry-date daily close; retrospective selection",expiries:manifests,
+        excluded:(job.excluded ?? []).filter(row => row.expiry.startsWith(month.value))},null,2)),true);
       archive.end();
       file.href=URL.createObjectURL(new Blob(chunks,{type:"application/zip"}));
       file.download=`nifty-atm-${job.cycle}-${month.value}.zip`;

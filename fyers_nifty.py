@@ -186,9 +186,16 @@ def historical_atm(payload):
     if cycle not in ("weekly", "monthly"):
         raise ValueError("Choose weekly or monthly expiries.")
     entries = contract_lookup({**payload, "source": "expired", "action": "contracts"}, None)["contracts"]
-    options = [item for item in entries if item["product"] == "options" and item["cycle"] == cycle]
+    all_options = [item for item in entries if item["product"] == "options"]
+    options = [item for item in all_options if item["cycle"] == cycle]
     if not options:
-        raise BrokerError(f"FYERS returned no {cycle} option symbols for {expiry}.")
+        # The futures list may be incomplete. Establish the cycle from the
+        # verified option symbols themselves.
+        actual_cycles = {item["cycle"] for item in all_options}
+        if actual_cycles in ({"weekly"}, {"monthly"}):
+            return {"expiry": expiry.isoformat(), "cycle": cycle, "excluded": True,
+                    "actual_cycle": next(iter(actual_cycles))}
+        raise BrokerError(f"FYERS returned no verified option symbols for {expiry}. The expiry has not been skipped.")
     app_id, token = fyers_credentials(payload)
     with requests.Session() as session:
         rows = historical_candles(session, app_id, token, UNDERLYING, "D",
